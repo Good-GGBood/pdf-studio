@@ -1,0 +1,26 @@
+{
+  "project": "https://github.com/notofonts/noto-cjk",
+  "tag": "Sans2.004",
+  "commit": "523d033d6cb47f4a80c58a35753646f5c3608a78",
+  "license": "SIL Open Font License 1.1",
+  "primary_url": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf",
+  "download_mirror": "https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@Sans2.004/Sans/Variable/TTF/Subset/NotoSansSC-VF.ttf",
+  "upstream_bytes": 17773132,
+  "upstream_sha256": "d68bafcb48a2707749396aa12bbbd833cb70401f3a9a689fd2902c7e0d295964",
+  "transformation": "fontTools.varLib.instancer; static wght=400/700; updateFontNames=True; glyf.padding=2; recalcTimestamp=False",
+  "fonttools_version": "4.68.0",
+  "files": [
+    {
+      "file": "NotoSansSC-Regular.ttf",
+      "weight": 400,
+      "bytes": 10611616,
+      "sha256": "388d7253cecb67c73ecd1bc4b2d77d4830fd1288164716d9d2ad059d23f1bdf3"
+    },
+    {
+      "file": "NotoSansSC-Bold.ttf",
+      "weight": 700,
+      "bytes": 10601260,
+      "sha256": "b8bc435c20f077257e2e4ab9b293bccb6e61316e79489c6b7801d63e50c7cc1e"
+    }
+  ]
+}

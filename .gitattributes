@@ -1,0 +1,4 @@
+# Vendored runtime assets and license notices must remain byte-identical.
+public/** -text
+companion/edit-my-pdf/public/** -text
+*.bat text eol=crlf

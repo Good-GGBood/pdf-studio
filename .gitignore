@@ -1,0 +1,19 @@
+node_modules/
+/site/
+/release/
+*.local
+playwright-report/
+dist/
+*.log
+.DS_Store
+tools/_p*.py
+
+.test-artifacts/
+
+# Local configuration and generated caches
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+__pycache__/
+*.pyc

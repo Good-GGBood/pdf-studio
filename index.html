@@ -1,0 +1,1295 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>PDF Studio · PDF 工作台</title>
+  <meta name="description" content="本机处理 PDF：标注、合并拆分、页面整理、OCR、表单、水印、转换与导出，可与原文编辑器继续编辑。" />
+</head>
+<body>
+<div id="app">
+  <!-- ===================== 功能区 ===================== -->
+  <div id="ribbon">
+    <div class="rb-tabs">
+      <a class="nav-back" href="https://github.com/Good-GGBood/pdf-studio" target="_blank" rel="noopener" aria-label="项目源码" title="项目源码"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m11.5 4-6 6 6 6M6 10h10"/></svg></a>
+
+      <button class="mobile-pages" id="btn-mobile-side" aria-label="切换页面栏" aria-expanded="false" title="页面缩略图"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M8 3v14M5 7h1M5 10h1M5 13h1"/></svg></button><div class="office-quick" aria-label="快速访问"><button data-command="btn-undo" aria-label="撤销" title="撤销 (Ctrl+Z)"></button><button data-command="btn-redo" aria-label="重做" title="重做 (Ctrl+Y)"></button><button data-command="btn-print" aria-label="打印" title="打印 PDF"></button></div><div class="office-tabs" role="tablist" aria-label="PDF 功能"><button class="rb-tab active" data-tab="home">开始</button>
+      <button class="rb-tab" data-tab="insert">插入</button>
+      <button class="rb-tab" data-tab="page">页面</button>
+      <button class="rb-tab" data-tab="form">表单</button>
+      <button class="rb-tab" data-tab="tools">工具</button>
+      <button class="rb-tab" data-tab="protect">保护</button>
+      <button class="rb-tab" data-tab="convert">转换</button>
+      <button class="rb-tab" data-tab="export">导出</button></div>
+      <div class="rb-find">
+        <input id="rb-find" type="search" placeholder="搜索功能 (Ctrl+K)" title="输入关键词搜索所有功能，回车打开第一个结果，Esc 关闭" />
+        <div class="rb-find-list" id="rb-find-list" hidden></div>
+      </div>
+      <div id="titlebar" class="rb-actions">
+    <div class="tb-right">
+      <button class="mini tb-btn" id="btn-original-editor" title="将当前 PDF 的页面与批注送到原文编辑器，可改原字或继续长文本续页">原文编辑 ↗</button>
+      <div id="recent-drop" class="recent-drop" hidden></div>
+      <details class="workspace-menu"><summary title="显示设置、示例与帮助">更多 <span aria-hidden="true">⌄</span></summary><div class="workspace-menu-panel">
+        <div class="menu-document"><span id="doc-name" class="doc-name">未打开文件</span><span class="draft-state" id="draft-state" role="status"></span></div><a href="https://github.com/Good-GGBood/pdf-studio" target="_blank" rel="noopener">项目源码 ↗</a><button class="mini tb-btn" id="btn-recent" title="最近打开的文件（本机保存，最多 6 份）">最近文件</button><button class="mini tb-btn" id="btn-previous-draft" hidden title="恢复进入工作台前的上一份草稿">上个草稿</button><button class="mini tb-btn" data-command="btn-original-editor">原文编辑与长文本续页 ↗</button><span class="menu-heading">工作区设置</span>
+        <button class="mini tb-btn" id="btn-side" title="折叠或展开左侧页面栏">页面侧栏</button>
+        <button class="mini tb-btn" id="btn-ribbon" title="折叠功能区，也可双击任意标签">折叠工具栏</button>
+        <button class="mini tb-btn" id="btn-paper" title="纸张柔光：夜间降低纸张亮度，不改文件内容">纸张柔光</button>
+        <button class="mini tb-btn" id="btn-theme" title="切换深色主题（Ctrl+Shift+D）">深色主题</button>
+        <span class="menu-heading">了解工具</span>
+        <button class="mini tb-btn" id="btn-demo">体验示例</button>
+        <button class="mini tb-btn" id="btn-help" title="快捷键与操作说明（? 或 F1）">快捷键与帮助</button>
+        <a href="/tools/pdf-studio/THIRD-PARTY.txt" target="_blank" rel="noopener">开源项目与许可 ↗</a>
+      </div></details>
+      <button class="workspace-download" id="btn-quick-export" disabled>下载 PDF <span aria-hidden="true">↓</span></button>
+    </div>
+      </div><button id="btn-office-collapse" class="office-collapse" aria-label="收起功能区" title="收起功能区（也可双击标签）"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 12 5-5 5 5"/></svg></button>
+    </div>
+
+    <div class="office-band-shell"><button class="office-scroll prev" aria-label="向左查看工具" hidden>‹</button><div id="ribbon-band" class="office-band" aria-label="当前功能区"></div><button class="office-scroll next" aria-label="向右查看工具" hidden>›</button></div>
+
+    <div class="rb-body" id="tool-panel" role="region" aria-label="工具选项" tabindex="-1">
+      <div class="tool-panel-head"><div><strong id="tool-panel-title">编辑与标注</strong><p id="tool-panel-description">选择工具后，在页面上进行编辑。</p></div><button id="btn-panel-close" aria-label="关闭详细设置" title="关闭详细设置 (Esc)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+      <!-- 开始 -->
+      <div class="rb-panel active" data-panel="home">
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-new" title="新建空白文档 (A4)">
+              <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M12 11v7M8.5 14.5h7"/></svg><span>新建</span>
+            </button>
+            <button class="tool big" id="btn-open" title="打开 PDF">
+              <svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/><path d="M3 7V5h6l2 2"/></svg><span>打开</span>
+            </button>
+            <button class="tool big" id="btn-append" title="把另一个 PDF 追加到当前文档">
+              <svg viewBox="0 0 24 24"><rect x="4" y="3" width="10" height="13" rx="1.5"/><path d="M17 11v8M13 15h8"/></svg><span>合并</span>
+            </button>
+            <button class="tool big" id="btn-draft-clear" title="清除本机自动保存的草稿">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg><span>清草稿</span>
+            </button>
+            <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden />
+            <input type="file" id="img-input" accept="image/*" hidden />
+          </div>
+          <div class="g-name">文件</div>
+        </div>
+
+        <div class="group grow-group">
+          <div class="g-body" id="tools">
+            <button class="tool big" data-tool="select" title="选择 / 移动 (V)">
+              <svg viewBox="0 0 24 24"><path d="M5 3l13 7.5-5.6 1.4L9.8 18z"/></svg><span>选择</span>
+            </button>
+            <button class="tool big" data-tool="pen" title="画笔 (P)">
+              <svg viewBox="0 0 24 24"><path d="M4 20l1-4 9.5-9.5 3 3L8 19z"/><path d="M13.5 6.5l3 3"/></svg><span>画笔</span>
+            </button>
+            <button class="tool big" data-tool="highlight" title="荧光笔 (H)">
+              <svg viewBox="0 0 24 24"><path d="M5 20h14"/><path d="M8 16l7-7 3 3-7 7z"/><path d="M6 13l4 4"/></svg><span>高亮</span>
+            </button>
+            <button class="tool big" data-tool="rect" title="矩形 (R)">
+              <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1.5"/></svg><span>矩形</span>
+            </button>
+            <button class="tool big" data-tool="ellipse" title="椭圆 (O)">
+              <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6"/></svg><span>椭圆</span>
+            </button>
+            <button class="tool big" data-tool="line" title="直线 (L)">
+              <svg viewBox="0 0 24 24"><path d="M4 19L20 5"/></svg><span>直线</span>
+            </button>
+            <button class="tool big" data-tool="arrow" title="箭头 (A)">
+              <svg viewBox="0 0 24 24"><path d="M4 19L20 5"/><path d="M13 4.5h7v7"/></svg><span>箭头</span>
+            </button>
+            <button class="tool big" data-tool="text" title="添加文字 (T)">
+              <svg viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M9 19h6"/></svg><span>文字</span>
+            </button>
+            <button class="tool big" data-tool="whiteout" title="涂白遮盖 (W)">
+              <svg viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="9" rx="1" fill="currentColor" opacity=".2"/><rect x="4" y="8" width="16" height="9" rx="1"/></svg><span>涂白</span>
+            </button>
+            <button class="tool big" data-tool="retext" title="点击原文直接改写 (E)">
+              <svg viewBox="0 0 24 24"><path d="M5 6h7M8.5 6v9"/><path d="M13 20l1-3.5 5-5 2.5 2.5-5 5z"/></svg><span>改字</span>
+            </button>
+            <button class="tool big" data-tool="underline" title="下划线 (U)：点某段文字加下划线">
+              <svg viewBox="0 0 24 24"><path d="M6 4v6a6 6 0 0 0 12 0V4"/><path d="M4 20h16"/></svg><span>下划线</span>
+            </button>
+            <button class="tool big" data-tool="strike" title="删除线 (K)：点某段文字加删除线">
+              <svg viewBox="0 0 24 24"><path d="M6 5h12M12 5v4M6 19h12M4 12h16"/></svg><span>删除线</span>
+            </button>
+            <button class="tool big" data-tool="image" title="插入图片 / 印章 (I)">
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.4"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg><span>图片</span>
+            </button>
+            <button class="tool big" data-tool="measure" title="测量 (M)：拖一条线，显示长度（毫米）">
+              <svg viewBox="0 0 24 24"><path d="M3 15L15 3l6 6L9 21z"/><path d="M7.5 10.5l2 2M10.5 7.5l2 2M13.5 4.5l2 2"/></svg><span>测量</span>
+            </button>
+            <button class="tool big" data-tool="link" title="添加链接 (N)：框选区域后填网址或页码">
+              <svg viewBox="0 0 24 24"><path d="M10.5 13.5a3.6 3.6 0 0 0 5.1 0l2.4-2.4a3.6 3.6 0 1 0-5.1-5.1l-1.2 1.2"/><path d="M13.5 10.5a3.6 3.6 0 0 0-5.1 0L6 12.9a3.6 3.6 0 1 0 5.1 5.1l1.2-1.2"/></svg><span>链接</span>
+            </button>
+            <button class="tool big" data-tool="erase" title="擦除标注 (X)">
+              <svg viewBox="0 0 24 24"><path d="M7 20h13"/><path d="M9 17l-4-4 8-8 6 6-6 6z"/></svg><span>擦除</span>
+            </button>
+          </div>
+          <div class="g-name">标注</div>
+        </div>
+
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-undo" title="撤销 (Ctrl+Z)">
+              <svg viewBox="0 0 24 24"><path d="M9 8H4V3"/><path d="M4 8a9 9 0 1 1-1 7"/></svg><span>撤销</span>
+            </button>
+            <button class="tool big" id="btn-redo" title="重做 (Ctrl+Y)">
+              <svg viewBox="0 0 24 24"><path d="M15 8h5V3"/><path d="M20 8a9 9 0 1 0 1 7"/></svg><span>重做</span>
+            </button>
+            <button class="tool big" id="btn-unlock" title="解锁所有被锁定的对象（锁定对象不可选中、不响应擦除）">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 7.3-2.2"/></svg>
+              <span>解锁</span>
+            </button>
+            <button class="tool big" id="btn-del-obj" title="删除选中对象 (Delete)">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg><span>删除</span>
+            </button>
+            <button class="tool big" id="btn-textsel" title="选字模式：拖选文字后 Ctrl+C 复制，再点一次退出">
+              <svg viewBox="0 0 24 24"><path d="M5 3h14v18H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>选字复制</span>
+            </button>
+            <button class="tool big" id="btn-clear-page" title="清空本页所有标注">
+              <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12h8"/></svg><span>清空本页</span>
+            </button>
+          </div>
+          <div class="g-name">编辑</div>
+        </div>
+
+        <div class="group">
+          <div class="g-body style-stack">
+            <div class="srow"><span>颜色</span><div id="swatches" class="swatches"></div></div>
+            <div class="srow"><span>粗细</span><input id="stroke" type="range" min="1" max="24" value="3" /><i class="val" id="stroke-v">3</i></div>
+            <div class="srow"><span>字号</span><input id="fsize" type="range" min="6" max="72" value="14" /><i class="val" id="fsize-v">14</i></div>
+            <div class="srow"><span>透明</span><input id="alpha" type="range" min="10" max="100" value="100" /><i class="val" id="alpha-v">100%</i></div>
+          </div>
+          <div class="g-name">样式</div>
+        </div>
+
+        <div class="group">
+          <div class="g-body style-stack">
+            <div class="srow">
+              <button class="mini" id="btn-calib" title="测量标定：先用测量工具拉一条已知长度的线，告诉它实际多少毫米，之后所有测量都按这个比例算">标定比例</button>
+            </div>
+            <div class="srow"><i class="val" id="calib-state">1pt = 0.353mm</i></div>
+          </div>
+          <div class="g-name">测量</div>
+        </div>
+      </div>
+
+      <!-- 插入 -->
+      <div class="rb-panel" data-panel="insert">
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-insert-img" title="在当前页插入图片 / 印章">
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.4"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg><span>插入图片</span>
+            </button>
+            <button class="tool big" id="btn-insert2" title="在当前页之后插入空白页">
+              <svg viewBox="0 0 24 24"><rect x="4" y="3" width="12" height="15" rx="1.5"/><path d="M18 12v9M13.5 16.5h9"/></svg><span>空白页</span>
+            </button>
+            <button class="tool big" id="btn-sign" title="手写签名 / 盖章，插到当前页">
+              <svg viewBox="0 0 24 24"><path d="M3 17c4 0 5-11 8-11s2 8 4 8 2-4 4-4"/><path d="M3 21h18"/></svg><span>手写签名</span>
+            </button>
+            <button class="tool big" id="btn-stamp" title="生成红色电子印章并插到当前页">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 3.5v3M12 17.5v3"/></svg><span>印章</span>
+            </button>
+            <button class="tool big" id="btn-img2pdf" title="多张图片各占一页，生成新 PDF">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="3" y="13" width="7" height="7" rx="1"/><path d="M13 16.5h7M16.5 13v7"/></svg><span>图片转PDF</span>
+            </button>
+            <button class="tool big" id="btn-hf" title="给每一页加页眉或页脚文字">
+              <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M4 8h16M4 17h16"/></svg><span>页眉页脚</span>
+            </button>
+            <button class="tool big" id="btn-svg" title="插入 SVG 矢量图（放到新的一页，放大不糊）">
+              <svg viewBox="0 0 24 24"><path d="M12 3l3 5h-6z"/><path d="M4 12l5 3v-6z"/><path d="M20 12l-5 3v-6z"/><circle cx="12" cy="16" r="4"/></svg><span>插入SVG</span>
+            </button>
+            <button class="tool big" id="btn-attach" title="把任意文件作为附件嵌进 PDF（像邮件附件）">
+              <svg viewBox="0 0 24 24"><path d="M20 11l-8 8a5 5 0 0 1-7-7l8-8a3.5 3.5 0 0 1 5 5l-8 8a2 2 0 0 1-3-3l7-7"/></svg><span>加附件</span>
+            </button>
+            <button class="tool big" id="btn-attach-del" title="删掉文档里的内嵌附件（勾选后确认）">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg><span>删附件</span>
+            </button>
+            <button class="tool big" id="btn-attach-get" title="列出并导出文档里的内嵌附件">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16v13H4z"/><path d="M4 7l3-4h10l3 4"/><path d="M12 11v5M9.5 13.5L12 16l2.5-2.5"/></svg><span>导出附件</span>
+            </button>
+            <button class="tool big" id="btn-imgwm" title="选一张图片作为水印，平铺到每一页">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M3 17l5-4 4 3 3-2 6 4"/></svg><span>图片水印</span>
+            </button>
+            <button class="tool big" id="btn-imgwm-clear" title="去掉图片水印">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 7l10 10M17 7L7 17"/></svg><span>去水印</span>
+            </button>
+            <span id="imgwm-state" class="muted"></span>
+            <select id="hf-pos" class="rb-select" style="max-width:96px" title="页眉页脚位置">
+              <option value="footer">页脚</option>
+              <option value="header">页眉</option>
+              <option value="both">页眉+页脚</option>
+            </select>
+            <select id="hf-align" class="rb-select" style="max-width:76px" title="页眉页脚对齐：靠左 / 居中 / 靠右">
+              <option value="center">居中</option>
+              <option value="left">靠左</option>
+              <option value="right">靠右</option>
+            </select>
+            <select id="hf-parity" class="rb-select" style="max-width:84px" title="只给奇数页 / 偶数页加">
+              <option value="all">全部页</option>
+              <option value="odd">只奇数页</option>
+              <option value="even">只偶数页</option>
+            </select>
+            <input id="hf-range" class="rb-inp" style="width:92px" placeholder="全部页，如 2-9" title="页眉页脚只加在这些页；留空=全部页" />
+            <input id="hf-size" class="rb-inp num" type="number" value="10" min="6" max="24" title="字号（pt）" />
+            <input id="hf-color" type="color" value="#6b7280" title="页眉页脚颜色" />
+          </div>
+          <div class="g-name">插入</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-idcopy" title="选身份证 / 证件照片，按原始比例排到 A4 一页（不放大）">
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="5" rx="1.5"/><circle cx="6.5" cy="8.5" r="1.2"/></svg><span>证件复印</span>
+            </button>
+          </div>
+          <div class="g-name">证件</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-imgpage" title="把图片按当前页纸张整页插入到当前页之后">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/></svg><span>图片页</span>
+            </button>
+            <div id="sign-list" class="sign-list" hidden></div>
+          </div>
+          <div class="g-name">图片页 / 签名库</div>
+        </div>
+        <div class="group">
+          <div class="g-body"><div id="stamp-list" class="sign-list" hidden></div></div>
+          <div class="g-name">印章库</div>
+        </div>
+        <div class="group">
+          <div class="g-body wm-body">
+            <div class="srow"><span>水印</span><input id="wm-text" type="text" placeholder="机密 / DRAFT" /></div>
+            <div class="srow"><span>字号</span><input id="wm-size" type="number" value="48" min="8" max="200" /><input id="wm-alpha" type="range" min="5" max="60" value="12" /><i class="val" id="wm-alpha-v">12%</i></div>
+            <div class="srow chk-row">
+              <label class="chk"><input type="checkbox" id="wm-tile" /> 平铺</label>
+              <span>角度</span><input id="wm-angle" class="rb-inp num" type="number" value="45" min="-90" max="90" title="水印倾斜角度" /><select id="wm-pos" class="rb-select" style="width:74px" title="不平铺时水印落在哪：页面正中 / 四个角 / 对角两处">
+                <option value="center" selected>居中</option>
+                <option value="corners">四角</option>
+                <option value="diag">对角</option>
+              </select>
+            </div>
+            <div class="srow" title="给另一些页换一句水印：这些页不用上面的文字，改用右边这句（比如封面写「原件」、正文写「副本」）"><span>这些页另有</span><input id="wm-text2" type="text" placeholder="另一句水印（可空）" /><input id="wm-range2" class="rb-inp" style="width:78px" placeholder="如 1,3-5" /></div>
+            <div class="srow"><span>图水印</span><input id="iwm-scale" class="rb-inp num" type="number" value="28" min="5" max="80" title="图片水印宽度占页宽的百分比" /><input id="iwm-range" class="rb-inp" style="width:78px" placeholder="全部页" title="图水印只打在这些页，如 1-3,5；留空=全部页（与上方文字水印范围互不影响）" /><input id="iwm-alpha" type="range" min="3" max="60" value="10" title="图片水印透明度" /><i class="val" id="iwm-alpha-v">10%</i></div>
+            <div class="srow chk-row"><label class="chk" title="勾上则整页平铺，不勾只在页面正中放一个"><input type="checkbox" id="iwm-repeat" checked /> 图平铺</label><span>角度</span><input id="iwm-angle" class="rb-inp num" type="number" value="-30" min="-90" max="90" title="图片水印倾斜角度" /></div>
+            <div class="srow"><span>页码</span><input id="pn-format" class="rb-inp" type="text" value="{n} / {total}" title="页码格式：{n} 页码、{total} 总页数、{page} 物理页序、{label} 页标签" /><input id="pn-start" class="rb-inp num" type="number" value="1" min="0" max="9999" title="起始页码" /><input id="pn-size" class="rb-inp num" type="number" value="10" min="4" max="36" title="页码字号（pt）" /><input id="pn-color" type="color" value="#6b7280" title="页码颜色" /></div>
+            <div class="srow"><span>编号</span><select id="pn-style" class="rb-select" title="页码数字样式，{n} 与 {total} 都按它显示">
+              <option value="arabic" selected>1, 2, 3</option>
+              <option value="cn">一, 二, 三</option>
+              <option value="roman">I, II, III</option>
+              <option value="roman-lower">i, ii, iii</option>
+              <option value="alpha">a, b, c</option>
+            </select><select id="pn-parity" class="rb-select" style="width:82px" title="页码只出现在奇数页或偶数页；双面打印装订时可以让页码始终落在外侧">
+              <option value="all" selected>每页</option>
+              <option value="odd">奇数页</option>
+              <option value="even">偶数页</option>
+            </select></div>
+            <div class="srow"><span>位置</span><select id="pn-pos" class="rb-select">
+              <option value="bottom-center" selected>页脚居中</option>
+              <option value="bottom-right">页脚靠右</option>
+              <option value="bottom-left">页脚靠左</option>
+              <option value="top-center">页眉居中</option>
+              <option value="top-right">页眉靠右</option>
+              <option value="top-left">页眉靠左</option>
+              <option value="mirror">双面交错（奇右偶左）</option>
+              <option value="book">上下交错（奇下偶上）</option>
+            </select><select id="pn-pair" class="rb-select" style="max-width:104px" title="一对排版：一键把页码和贝茨摆成常用组合（改了就回到自定义）">
+              <option value="">自定义</option>
+              <option value="foot-split">页码左 · 贝茨右</option>
+              <option value="head-foot">页码页眉靠右 · 贝茨页脚靠右</option>
+              <option value="outer">都靠外侧（跟随装订边）</option>
+              <option value="__save">保存当前组合…</option>
+            </select><input id="pn-pair-range" class="rb-inp" style="width:96px" placeholder="这些页才用，如 1-3" title="成对排版只在这些页生效（留空=全部页）：范围外的页不印页码和贝茨" /></div>
+            <div class="srow"><span>起页</span><input id="pn-from" class="rb-inp num" type="number" value="1" min="1" max="9999" title="页码从第几页开始打；前面几页不打，且这一页重新计为起始页码" /><label class="chk" title="页码文字后面加一层半透明白底，扫描件底色花也能看清"><input type="checkbox" id="pn-halo" /> 白底</label><label class="chk" title="前面的页不印页码，但编号照常从第 1 页算起（封面/目录不印码，正文页码仍连续）"><input type="checkbox" id="pn-skip" /> 前几页不印</label></div>
+            <div class="srow chk-row"><span>不印</span><label class="chk" title="第 1 页（封面）不印页码，但编号照常从起始页算"><input type="checkbox" id="pn-no-first" /> 首页</label><label class="chk" title="最后一页（封底）不印页码，编号照常连续"><input type="checkbox" id="pn-no-last" /> 末页</label><label class="chk" title="避开装订边：加了装订边时，靠在装订侧那一角的页码/贝茨自动翻到外侧，不会被折进书脊"><input type="checkbox" id="pn-avoid-gutter" checked /> 避开装订边</label><label class="chk" title="选中的页不印页码，编号照常连续（在左栏选中页后勾这个）"><input type="checkbox" id="pn-no-sel" /> 选中页</label></div>
+            <div class="srow"><span>底衬</span><input type="color" id="pn-halo-color" value="#ffffff" title="页码白底的颜色" /><input type="range" id="pn-halo-op" min="10" max="100" step="5" value="85" title="白底的不透明度" /><i class="val" id="pn-halo-op-v">85%</i></div>
+            <div class="srow"><span>圆角</span><input type="range" id="pn-halo-r" min="0" max="12" step="1" value="0" title="白底衬的圆角半径（0 是直角）" /><i class="val" id="pn-halo-r-v">0</i><label class="chk" title="白底衬加一条细边框，压在深色扫描件上更清楚"><input type="checkbox" id="pn-halo-bd" /> 描边</label><input type="color" id="pn-halo-bd-color" value="#c9ced6" title="白底衬描边的颜色" /><input id="pn-halo-bd-w" type="number" min="0.2" max="3" step="0.1" value="0.6" title="白底衬描边的粗细（pt）" /><i class="val" id="pn-halo-bd-w-v">0.6</i></div>
+            <div class="srow"><span>描边字</span><label class="chk" title="给页码描一圈边，压在深色扫描件上也看得清"><input type="checkbox" id="pn-outline" /> 页码</label><input id="pn-outline-color" type="color" value="#ffffff" title="页码描边颜色" /><input id="pn-outline-w" type="number" min="0.1" max="2" step="0.1" value="0.5" title="页码描边粗细（pt）" /><i class="val" id="pn-outline-w-v">0.5</i><label class="chk" title="给贝茨编号描一圈边"><input type="checkbox" id="bates-outline" /> 贝茨</label><input id="bates-outline-color" type="color" value="#ffffff" title="贝茨描边颜色" /></div>
+            <div class="srow chk-row">
+              <label class="chk"><input type="checkbox" id="opt-wm" /> 含水印</label>
+              <label class="chk"><input type="checkbox" id="opt-pn" /> 含页码</label>
+            </div>
+          </div>
+          <div class="g-name">水印 / 页码</div>
+        </div>
+      </div>
+
+      <!-- 页面 -->
+      <div class="rb-panel" data-panel="page">
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-rot-l" title="当前页左旋 90°">
+              <svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 1 1 8 8H7"/><path d="M4 5v4h4"/></svg><span>左旋</span>
+            </button>
+            <button class="tool big" id="btn-rot-r" title="当前页右旋 90°">
+              <svg viewBox="0 0 24 24"><path d="M20 9a8 8 0 1 0-8 8h5"/><path d="M20 5v4h-4"/></svg><span>右旋</span>
+            </button>
+            <button class="tool big" id="btn-rot-all" title="所有页统一向右旋转 90°">
+              <svg viewBox="0 0 24 24"><path d="M20 9a8 8 0 1 0-8 8h5"/><path d="M20 5v4h-4"/><path d="M3 12h8M7 8v8"/></svg><span>全部右旋</span>
+            </button>
+            <button class="tool big" id="btn-copypage" title="把当前页（含标注）复制并插到它后面">
+              <svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="1.5"/><path d="M16 5H4v13"/></svg><span>复制本页</span>
+            </button>
+            <button class="tool big" id="btn-del-page" title="删除当前页">
+              <svg viewBox="0 0 24 24"><rect x="4" y="3" width="12" height="15" rx="1.5"/><path d="M18 12h6" stroke-width="2"/></svg><span>删除本页</span>
+            </button>
+          </div>
+          <div class="g-name">页面</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <label class="chk"><input type="checkbox" id="opt-syncpage" /> 滚动时自动同步当前页</label>
+          </div>
+          <div class="g-name">阅读</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-scan" title="扫描模式：一次做完纠偏 + 去底色（只处理没有文字层的扫描页，一遍重采样）">
+              <svg viewBox="0 0 24 24"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><path d="M7 11h10M7 14h6"/></svg><span>扫描模式</span>
+            </button>
+            <div class="scan-cols">
+              <div class="scan-strength">
+                <select id="clean-strength" class="rb-select" title="去底色强度：轻度保留更多灰度细节，强力背景更白">
+                  <option value="0.6">轻度</option>
+                  <option value="1" selected>标准</option>
+                  <option value="1.6">强力</option>
+                </select>
+                <select id="denoise-level" class="rb-select" title="去噪：只替换孤立脏点，笔画边缘和细字不会被糊掉">
+                  <option value="0" selected>不降噪</option>
+                  <option value="46">去噪</option>
+                </select>
+                <select id="scan-dpi" class="rb-select" title="扫描页重采样分辨率：越高越清晰、导出文件越大（默认 200dpi，接近复印机扫描件）">
+                  <option value="150">150dpi</option>
+                  <option value="200" selected>200dpi</option>
+                  <option value="300">300dpi</option>
+                </select>
+                <select id="scan-rotate" class="rb-select" title="扫描方向：自动 = 检测到内容横躺就顺时针转 90°（转反了改「逆时针 90°」重跑）；也可整本手动转">
+                  <option value="auto" selected>自动转正</option>
+                  <option value="0">不旋转</option>
+                  <option value="90">顺时针 90°</option>
+                  <option value="270">逆时针 90°</option>
+                  <option value="180">旋转 180°</option>
+                </select>
+              </div>
+              <div class="scan-strength">
+                <label class="chk" title="自动裁掉扫描仪盖板、拍照桌面留下的黑边，页面跟着变小"><input type="checkbox" id="opt-trim" /> 裁黑边</label>
+                <label class="trim-margin" title="裁边后四周留白（毫米）：0 = 裁到内容边缘；留 3mm 打印时不会切到字">
+                  <input id="trim-margin" class="rb-inp num" type="number" value="3" min="0" max="20" />mm
+                </label>
+                <select id="scan-format" class="rb-select" title="扫描页输出格式：JPEG 体积小（照片/灰底扫描），PNG 线条更锐但大几倍（纯文字/线稿）">
+                  <option value="jpeg" selected>JPEG</option>
+                  <option value="png">PNG</option>
+                </select>
+                <label class="trim-margin" title="手动纠偏角度（度）：0 = 自动（有文字层按字形算、扫描页按纸张边缘量）；填数字就按这个角度转">
+                  <input id="deskew-angle" class="rb-inp num" type="number" value="0" min="-15" max="15" step="0.5" />°
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="g-name">扫描</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-reverse" title="反转全部页序（装订顺序错了、扫描反了时用）">
+              <svg viewBox="0 0 24 24"><path d="M7 4v13"/><path d="M4 14l3 3 3-3"/><path d="M17 20V7"/><path d="M14 10l3-3 3 3"/></svg><span>反转页序</span>
+            </button>
+            <button class="tool big" id="btn-crop" title="按毫米裁掉四边留白（可只作用于当前页）">
+              <svg viewBox="0 0 24 24"><path d="M6 2v16h16"/><path d="M2 6h16v16"/></svg><span>裁剪</span>
+            </button>
+            <button class="tool big" id="btn-clean" title="扫描件去底色：把灰底拉成干净白底（只处理没有文字层的扫描页）">
+              <svg viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h13"/><path d="M18 15l3 3-3 3"/></svg><span>去底色</span>
+            </button>
+            <button class="tool big" id="btn-deskew" title="扫描件纠偏：逐页检测倾斜角并摆正（页面会重采样成图片）">
+              <svg viewBox="0 0 24 24"><path d="M3 15l18-6"/><path d="M3 19l18-6"/><path d="M6 3v4"/><path d="M10 2v5"/><path d="M14 1v4"/></svg><span>纠偏</span>
+            </button>
+            <button class="tool big" id="btn-resize" title="统一页面尺寸 / 加白边">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1.5"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg><span>页面尺寸</span>
+            </button>
+            <button class="tool big" id="btn-nup" title="多页缩排到一张纸上（N 合 1）">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg><span>拼版</span>
+            </button>
+            <button class="tool big" id="btn-thumbindex" title="把每页缩略图排成网格，附在文末做总览页（打印、归档、快速翻查用）">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg><span>总览页</span>
+            </button>
+            <button class="tool big" id="btn-booklet" title="骑马钉小册子：按折页顺序 2 页排一张横向纸，双面打印后对折即成册">
+              <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="1.5"/><path d="M12 6v12"/><path d="M5 10h4M5 13h4M15 10h4M15 13h4"/></svg><span>小册子</span>
+            </button>
+            <button class="tool big" id="btn-unify" title="把混排的页面统一成同一种纸张大小（空白页保留）">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="10" height="14" rx="1"/><rect x="15" y="7" width="6" height="14" rx="1"/><path d="M13 10h4"/></svg><span>统一尺寸</span>
+            </button>
+            <button class="tool big" id="btn-delblank" title="自动找出没有内容的页面并删除">
+              <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 9l6 6M15 9l-6 6"/></svg><span>删空白页</span>
+            </button>
+            <div class="mini-stack">
+              <select id="resize-size" class="rb-select">
+                <option value="A4">A4</option>
+                <option value="A3">A3</option>
+                <option value="A5">A5</option>
+                <option value="B5">B5</option>
+                <option value="Letter">Letter</option>
+              </select>
+              <select id="resize-mode" class="rb-select">
+                <option value="fit">缩放适应</option>
+                <option value="center">原尺寸居中</option>
+              </select>
+              <div class="srow mm-row" title="自定义页面尺寸（毫米）">
+                <input id="resize-w" class="rb-inp num" type="number" min="10" max="3000" placeholder="宽" />
+                <input id="resize-h" class="rb-inp num" type="number" min="10" max="3000" placeholder="高" />
+                <button class="mini" id="btn-resize-custom">自定义</button>
+              </div>
+              <select id="unify-mode" class="rb-select" title="统一尺寸以哪种为准">
+                <option value="mode">最常见尺寸</option>
+                <option value="first">第一页尺寸</option>
+              </select>
+              <select id="nup-mode" class="rb-select" title="拼版方式">
+                <option value="v2">2合1·上下</option>
+                <option value="h2">2合1·左右</option>
+                <option value="g4">4合1</option>
+                <option value="g9">9合1</option>
+              </select>
+            </div>
+          </div>
+          <div class="g-name">版式</div>
+        </div>
+        <div class="group">
+          <div class="g-body range-body grid2">
+            <label class="fl">页面范围</label>
+            <div class="range-row">
+              <input id="range-input" type="text" placeholder="如 1-3,5" />
+              <button class="btn" id="btn-extract">导出该范围</button>
+            </div>
+            <div class="range-row">
+              <button class="btn" id="btn-split">拆分 ZIP</button>
+              <select id="split-size" class="rb-select" title="每几页拆成一份">
+                <option value="1">每 1 页</option>
+                <option value="2">每 2 页</option>
+                <option value="5">每 5 页</option>
+                <option value="10">每 10 页</option>
+              </select>
+            </div>
+            <div class="range-row">
+              <button class="btn" id="btn-split-bm" title="按 PDF 书签目录的层级，把每章拆成一个独立 PDF">按书签拆分</button>
+            </div>
+            <div class="range-row">
+              <button class="btn" id="btn-rot-range-l" title="把上面范围内的页整页左旋 90°">选中页左旋</button>
+              <button class="btn" id="btn-rot-range-r" title="把上面范围内的页整页右旋 90°">选中页右旋</button>
+            </div>
+            <div class="range-row">
+              <button class="btn" id="btn-interleave" title="选另一份 PDF，与本文件逐页交错合并（双面扫描件正反面自动对齐）">交错合并</button>
+              <select id="inter-order" class="rb-select" title="交错时谁在前">
+                <option value="a">本文件在前</option>
+                <option value="b">另一份在前</option>
+              </select>
+            </div>
+            <div class="range-row">
+              <button class="btn" id="btn-split-ranges" title="按写的分组各出一个 PDF 打包下载，例如 1-3,4-8,9 出 3 个文件；冒号后是文件名，如 1-3:合同">按组拆分</button>
+              <input id="split-ranges" type="text" placeholder="1-3:合同,4-8" style="width:104px" />
+            </div>
+            <div class="range-row">
+              <button class="btn" id="btn-blank" title="扫描件常夹着空白背面：先检测，确认后按页码删掉">删空白页</button>
+              <select id="blank-thr" class="rb-select" title="判定灵敏：极敏感=一点点墨迹也算有内容">
+                <option value="0.002">极敏感</option>
+                <option value="0.005" selected>标准</option>
+                <option value="0.02">宽松</option>
+              </select>
+            </div>
+            <div class="range-row">
+              <button class="btn" id="btn-duplex" title="单面扫描仪扫双面文档：本文件前半是正面、后半是反面，一键交错回正确页序">双面交错</button>
+              <select id="dup-order" class="rb-select" title="背面顺序：整叠翻面扫出来的背面通常是倒序">
+                <option value="rev">背面倒序</option>
+                <option value="fwd">背面正序</option>
+              </select>
+            </div>
+            <div class="range-row">
+              <select id="page-parity" class="rb-select" title="按页序奇偶筛选（扫描件去背面很常用）">
+                <option value="all">全部页</option>
+                <option value="odd">只奇数页</option>
+                <option value="even">只偶数页</option>
+              </select>
+              <button class="btn" id="btn-del-parity" title="删除选中的奇数页或偶数页">删除奇/偶页</button>
+            </div>
+            <p class="tip">留空 = 导出整份文档。</p>
+          </div>
+          <div class="g-name">拆分提取</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-autooutline" title="按字号自动识别标题，一键生成书签目录">
+              <svg viewBox="0 0 24 24"><path d="M4 6h9M4 12h7M4 18h9"/><path d="M17 5.5l3 2.5-3 2.5z"/><path d="M17 15.5l3 2.5-3 2.5z"/></svg><span>生成目录</span>
+            </button>
+          </div>
+          <div class="g-name">目录</div>
+        </div>
+      </div>
+
+      <!-- 表单 -->
+      <div class="rb-panel" data-panel="form">
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-field" title="在页面上拖出一个框，生成可填写的表单域">
+              <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2" stroke-dasharray="4 3"/><path d="M7 12h6M16 12h1.5"/></svg><span>表单域</span>
+            </button>
+            <div class="mini-stack">
+              <select id="field-kind" class="rb-select">
+                <option value="text">文本框</option>
+                <option value="check">复选框</option>
+                <option value="select">下拉框</option>
+              </select>
+            </div>
+          </div>
+          <div class="g-name">制作表单域</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-form-csv" title="把表单字段名和值导出为 CSV">
+              <svg viewBox="0 0 24 24"><path d="M12 3v12M8 11l4 4 4-4"/><path d="M4 19h16"/></svg><span>导出数据</span>
+            </button>
+            <button class="tool big" id="btn-form-load" title="读取 CSV 回填表单字段值">
+              <svg viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M4 19h16"/></svg><span>导入数据</span>
+            </button>
+          </div>
+          <div class="g-name">数据</div>
+        </div>
+        <div class="group grow-group">
+          <div class="g-body form-body">
+            <div class="form-head">检测到 <b id="form-count">0</b> 个可填写字段<span id="form-progress" class="form-progress" hidden></span><button class="btn mini" id="btn-form-next" title="跳到下一个还没填的字段（有必填项就先跳必填），填表时不用来回找" hidden>下一个未填</button><button class="btn mini" id="btn-form-clear" title="把所有字段的值清空（只清这一侧的填写，不改文件）" hidden>清空填写</button></div>
+            <div id="form-fields" class="fields"><p class="tip">当前文档没有表单字段。</p></div>
+          </div>
+          <div class="g-name">表单字段</div>
+        </div>
+      </div>
+
+      <!-- 工具 -->
+      <div class="rb-panel" data-panel="tools">
+        <div class="group">
+          <div class="g-body ocr-body">
+            <div class="srow"><span>语言</span>
+              <select id="ocr-lang">
+                <option value="chi_sim+eng">中文 + 英文</option>
+                <option value="eng">英文</option>
+              </select>
+              <button class="btn" id="btn-ocr">识别当前页</button>
+            </div>
+            <p class="tip">首次识别需联网下载语言包（中文约 20MB），之后走缓存。</p>
+          </div>
+          <div class="g-name">OCR 文字识别</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-ocrpdf" title="识别当前页文字并写入不可见文字层，使扫描件可搜索、可复制">
+              <svg viewBox="0 0 24 24"><path d="M4 8V5h4M20 8V5h-4M4 16v3h4M20 16v3h-4"/><path d="M8 9h8M8 12h8M8 15h5"/></svg><span>OCR文字层</span>
+            </button>
+            <button class="tool big" id="btn-longimg" title="把所有页面竖着拼成一张长图">
+              <svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="6" rx="1"/><rect x="7" y="11" width="10" height="6" rx="1"/><path d="M12 9.2v1.6M12 17v3.5"/></svg><span>转长图</span>
+            </button>
+            <button class="tool big" id="btn-compress" title="栅格化重建以减小体积（文字层会丢失）">
+              <svg viewBox="0 0 24 24"><path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6"/></svg><span>压缩</span>
+            </button>
+            <button class="tool big" id="btn-shrink" title="图片瘦身：只把页面里过大的图片按目标 DPI 重压，文字层/书签/链接都保留">
+              <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M9 5v14M15 5v14"/><path d="M11.4 11.4l1.2 1.2 1.2-1.2M11.4 14.6l1.2-1.2 1.2 1.2"/></svg><span>图片瘦身</span>
+            </button>
+            <button class="tool big" id="btn-2img" title="整份导出为 PNG 图片包（zip）">
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.4"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg><span>转图片</span>
+            </button>
+            <div class="mini-stack">
+              <select id="img2zip-fmt" class="rb-select" title="图片格式">
+                <option value="image/png">PNG</option>
+                <option value="image/jpeg">JPG</option>
+              </select>
+              <select id="img2zip-scale" class="rb-select" title="分辨率">
+                <option value="1">1x</option>
+                <option value="2" selected>2x</option>
+                <option value="3">3x</option>
+              </select>
+              <label class="chk" title="合并过多份文档时，按来源文档建文件夹"><input type="checkbox" id="img2zip-folder" checked /> 分文件夹</label>
+              <input id="img2zip-range" class="rb-inp" style="width:74px" placeholder="全部页" title="只导出这些页：如 1-3,5 / odd / even；留空=全部页" />
+            </div>
+            <button class="tool big" id="btn-txt" title="提取文字导出 .txt（旁边可以只导几页）">
+              <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h7M9 16h7"/></svg><span>提取文字</span>
+            </button>
+            <div class="mini-stack">
+              <input id="txt-range" class="rb-inp" style="width:74px" placeholder="全部页" title="只提取这些页：如 1-3,5 / odd / even / last3；留空=全部页（右键有快捷范围）" />
+              <label class="chk mini" title="勾上后不写「===== 第 N 页 =====」这种分隔，方便直接粘进 Word"><input type="checkbox" id="txt-nohead" /> 不带页码</label>
+              <select id="txt-indent" class="rb-select" title="保留多少缩进：每级几个空格（0 = 全部顶格）">
+                <option value="0">不缩进</option>
+                <option value="2">缩进 2</option>
+                <option value="4">缩进 4</option>
+                <option value="8" selected>缩进 8</option>
+              </select>
+              <label class="chk mini" title="把识别到的表格按行输出成 a | b | c，粘到 Excel 或 Word 里能直接分列"><input type="checkbox" id="txt-table" checked /> 表格用 |</label>
+            </div>
+            <button class="tool big" id="btn-copytext" title="把全部页面的文字一次性复制到剪贴板">
+              <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="12" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/></svg><span>复制全文</span>
+            </button>
+            <button class="tool big" id="btn-plabel" title="给页码编样式：前言用小罗马、正文从 1 重新起、加 P- 前缀（阅读器地址栏与打印页码都跟着变）">
+              <svg viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M7 9v10M17 9v10"/><path d="M9.5 12h5M9.5 15.5h5"/></svg><span>页码样式</span>
+            </button>
+            <button class="tool big" id="btn-meta" title="查看 / 修改文档属性（标题、作者、关键词）">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>文档属性</span>
+            </button>
+            <button class="tool big" id="btn-ocrall" title="对全部页面批量识别并写入可搜索文字层">
+              <svg viewBox="0 0 24 24"><rect x="4" y="3" width="12" height="16" rx="1.5"/><rect x="8" y="6" width="12" height="15" rx="1.5"/><path d="M11 11h6M11 14h6M11 17h4"/></svg><span>全篇OCR</span>
+            </button>
+            <button class="tool big" id="btn-tts" title="朗读当前页文字（浏览器语音合成，可再点停止）">
+              <svg viewBox="0 0 24 24"><path d="M4 10v4h3l4 3V7L7 10z"/><path d="M15 9.5a3.5 3.5 0 0 1 0 5M17.5 7a7 7 0 0 1 0 10"/></svg><span>朗读</span>
+            </button>
+            <button class="tool big" id="btn-night" title="夜间阅读：整页反色，不改变文件内容">
+              <svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><span>夜间</span>
+            </button>
+            <button class="tool big" id="btn-compare" title="选另一个 PDF，左右并排逐页对比并标出差异比例">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="16" rx="1.5"/><rect x="13" y="4" width="8" height="16" rx="1.5"/><path d="M9 12h6"/></svg><span>两版对比</span>
+            </button>
+            <div class="mini-stack">
+              <select id="shrink-dpi" class="rb-select" title="图片瘦身目标分辨率">
+                <option value="96">瘦身·96dpi</option>
+                <option value="150" selected>瘦身·150dpi</option>
+                <option value="200">瘦身·200dpi</option>
+              </select>
+              <select id="shrink-q" class="rb-select" title="图片瘦身质量：高画质更清晰但更大，更小优先压体积">
+                <option value="0.85">瘦身·高画质</option>
+                <option value="0.72" selected>瘦身·标准</option>
+                <option value="0.6">瘦身·更小</option>
+              </select>
+              <select id="cmp-level" class="rb-select">
+                <option value="high">压缩·高画质</option>
+                <option value="mid" selected>压缩·均衡</option>
+                <option value="low">压缩·最小体积</option>
+              </select>
+            </div>
+          </div>
+          <div class="g-name">处理</div>
+        </div>
+        <div class="group grow-group">
+          <div class="g-body ocr-out-body">
+            <div id="ocr-out" class="ocr-out"><span class="tip">识别结果会显示在这里</span></div>
+          </div>
+          <div class="g-name">识别结果</div>
+        </div>
+      </div>
+
+      <!-- 保护 -->
+      <div class="rb-panel" data-panel="protect">
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-encrypt" title="给导出的 PDF 设置打开密码与权限">
+              <svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15" r="1.3"/></svg><span>设置密码</span>
+            </button>
+            <button class="tool big" id="btn-decrypt" title="输入密码移除已有加密">
+              <svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.5-2"/><circle cx="12" cy="15" r="1.3"/></svg><span>移除密码</span>
+            </button>
+            <div class="mini-stack">
+              <select id="enc-algo" class="rb-select" title="加密算法">
+                <option value="AES-256">AES-256（推荐）</option>
+                <option value="AES-128">AES-128</option>
+                <option value="RC4-128">RC4-128（兼容老阅读器）</option>
+              </select>
+              <label class="chk"><input type="checkbox" id="enc-print" checked /> 允许打印</label>
+              <label class="chk"><input type="checkbox" id="enc-copy" checked /> 允许复制文字</label>
+            </div>
+            <button class="tool big" id="btn-redact" title="把已用黑色白块盖住的页面整页栅格化，原文彻底删除、无法再复制">
+              <svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="12" rx="1.5"/><path d="M5 9h14M11 3v12"/><path d="M9 19h6M12 16v6"/></svg><span>真密文</span>
+            </button>
+          </div>
+          <div class="g-name">密码保护</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <div class="srow"><span>关键词</span>
+              <input id="mask-word" class="rb-inp" placeholder="如 身份证号" />
+              <button class="btn" id="btn-maskword">批量遮盖</button>
+            </div>
+            <p class="tip">全文搜索该关键词，逐处盖上黑块；再点 <b>真密文</b> 可把原文彻底删掉。</p>
+          </div>
+          <div class="g-name">关键词脱敏</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <div class="srow"><button class="btn" id="btn-audit">检查字体与图片</button></div>
+            <div id="audit-out" class="audit-out"></div>
+          </div>
+          <div class="g-name">文档体检</div>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <div class="srow"><span>查找</span>
+              <input id="find-text" class="rb-inp" placeholder="原文片段" />
+            </div>
+            <div class="srow"><span>替换</span>
+              <input id="replace-text" class="rb-inp" placeholder="新文字（留空=只盖不写）" />
+              <button class="btn" id="btn-replace-all">全部替换</button>
+              <i class="find-count" id="find-count"></i>
+              <button class="mini" id="btn-find-list" title="把查找词放进底栏搜索，逐处跳着看">列出来</button>
+            </div>
+            <div class="srow"><label class="chk"><input type="checkbox" id="opt-replace-page" /> 只处理当前页</label>
+              <label class="chk"><input type="checkbox" id="opt-replace-sel" /> 只处理选中的页</label>
+            </div>
+            <p class="tip">覆盖式替换：白块盖住原文再写新字，不重排、不改字号。原文仍在文件里，要彻底删掉请再点「真密文」。</p>
+          </div>
+          <div class="g-name">查找替换</div>
+        </div>
+        <div class="group">
+          <div class="g-body tip-body">
+            <p class="tip">加密算法 AES-256，纯本地运算，密码不会上传。设置密码后需用「导出 PDF」下载加密文件；受保护的文档请用「打开」时输入密码。</p>
+            <p class="tip">遮盖请用「开始」里的 <b>白块</b> 盖住要隐藏的内容。普通导出只是盖一层色块（原文仍可复制）；点 <b>真密文</b> 会把被遮盖的页面整页转成图片，原文被彻底删除、无法再检索。</p>
+          </div>
+          <div class="g-name">说明</div>
+        </div>
+      </div>
+
+      <!-- 转换 -->
+      <div class="rb-panel" data-panel="convert">
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big" id="btn-docx" title="转成 Word（.docx）：按文字层还原段落、分行、字号、对齐、缩进、表格与图片位置，纯前端生成不传服务器（复杂图文混排仍不还原）">
+              <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/></svg><span>转 Word</span>
+            </button>
+            <button class="tool big" id="btn-table" title="按文字层的行列对齐识别表格，导出 CSV（Excel 直接打开）；无线框也能认，扫描件请先 OCR">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 10h18M9 10v10M15 10v10"/></svg><span>表格 CSV</span>
+            </button>
+            <button class="tool big" id="btn-xlsx" title="把识别到的表格导出成 .xlsx：每张表格一个工作表，数字保持数字（可直接求和），列宽自适应">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 10h18M9 4v16M14 10l4 4M18 10l-4 4"/></svg><span>表格 Excel</span>
+            </button>
+            <div class="srow docx-opt" title="转 Word 时是否把 PDF 里的图片也放进去（按原位置插到段落之间）">
+              <label class="chk"><input type="checkbox" id="opt-docx-img" checked /> 带图片</label>
+              <label class="chk" title="表格首行在 Word 里跨页重复（长表格翻页时表头自动再来一遍）"><input type="checkbox" id="opt-docx-thead" checked /> 表头重复</label>
+            </div>
+            <div class="srow docx-opt" title="按原稿保留文字颜色（会多渲染一遍页面取色）；首行缩进按中文公文习惯缩两字">
+              <label class="chk"><input type="checkbox" id="opt-docx-color" checked /> 文字颜色</label>
+              <label class="chk"><input type="checkbox" id="opt-docx-indent" /> 首行缩进</label>
+            </div>
+            <div class="srow docx-opt" title="扫描页（没有文字层）整页转成图片时的分辨率：越高越清晰，docx 也越大">
+              <span>扫描图</span>
+              <select id="docx-scan-q" class="rb-select" style="width:74px">
+                <option value="1">1x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2" selected>2x</option>
+              </select>
+              <label class="chk" title="扫描页整页转图时先做一次去底色（灰底、阴影变白），字更清楚"><input type="checkbox" id="docx-scan-clean" /> 去底色</label>
+              <label class="chk" title="扫描页整页转成灰度图（彩色印章、手写批注会变灰），Word 文件更小、打印更省墨"><input type="checkbox" id="docx-scan-gray" /> 灰度</label>
+          <label class="chk" title="扫描件转纯黑白（按亮度阈值二值化）：文字最锐利、文件最小，适合纯文字页"><input type="checkbox" id="docx-scan-bw" /> 二值化</label>
+              <label class="chk" title="扫描页整页转图后自动裁掉四周白边（按内容包围盒），正文占满页宽"><input type="checkbox" id="docx-scan-trim" /> 裁白边</label>
+            <label class="chk" title="整页扫描图下面加一行小字图注（第几页、纠偏了多少度）"><input type="checkbox" id="docx-img-cap" checked /> 图注</label>
+            <input type="text" id="docx-img-cap-fmt" class="rb-num" style="width:186px" value="第 {page} 页扫描图{deg}" title="图注模板：{page} 页码、{total} 总页数、{deg} 纠偏角度" />
+              <label class="chk" title="扫描页整页转图前自动纠正轻微倾斜（按纸张/文字边缘拟合角度，摆正后再进 Word）"><input type="checkbox" id="docx-scan-deskew" /> 纠偏</label>
+              <label class="chk" title="表格首行加底色，跟正文分开（WPS/Word 里最常见的表头样式）"><input type="checkbox" id="docx-thead-fill" /> 表头底色</label>
+              <select id="docx-thead-color" class="rb-select" style="width:66px" title="表头底色深浅">
+                <option value="F2F4F7" selected>浅灰</option>
+                <option value="E8F2FF">淡蓝</option>
+                <option value="FEF3C7">淡黄</option>
+                <option value="E9F7EF">淡绿</option>
+              </select>
+              <label class="chk" title="表格数据行隔行加底色，长表格更好读"><input type="checkbox" id="docx-zebra" /> 隔行底色</label>
+              <select id="docx-zebra-color" class="rb-select" style="width:66px" title="隔行底色深浅">
+                <option value="F8FAFC" selected>浅灰</option>
+                <option value="F5F9FF">淡蓝</option>
+                <option value="FFFBF0">淡黄</option>
+              </select>
+              <label class="chk" title="表格单元格上下内边距压到最小、行内间距归零，长表格一页能塞下更多行"><input type="checkbox" id="docx-compact" /> 紧凑表格</label>
+              <select id="docx-rowh" class="rb-select" style="width:92px" title="表格行高：自动按内容；紧凑 20pt / 宽松 28pt 是最小行高"><option value="" selected>行高 自动</option><option value="400">行高 紧凑</option><option value="560">行高 宽松</option></select>
+              <label class="chk" title="Word 页脚里的页码域编号方式">页码
+                <select id="docx-pn-style" class="rb-select" style="width:78px">
+                  <option value="arabic" selected>1,2,3</option>
+                  <option value="roman">i,ii,iii</option>
+                  <option value="alpha">A,B,C</option>
+                </select>
+              </label>
+            </div>
+            <div class="srow docx-opt" title="扫描页整页转图前的去底色强度：强会把灰底彻底推白，但浅色字可能变淡">
+              <span>底色</span>
+              <select id="docx-clean-str" class="rb-select" style="width:76px">
+                <option value="light">轻</option>
+                <option value="std" selected>标准</option>
+                <option value="strong">强</option>
+              </select>
+              <label class="chk" title="Word 页码的起始值（第几页算第 1 页）">起始
+                <input type="number" id="docx-pn-start" value="1" min="1" max="9999" style="width:52px" />
+              </label>
+            </div>
+            <div class="srow docx-opt" title="Word 页眉页脚的字号与颜色">
+              <span>页眉</span>
+              <select id="docx-hf-size" class="rb-select" style="width:64px">
+                <option value="8">8pt</option>
+                <option value="9" selected>9pt</option>
+                <option value="10.5">10.5pt</option>
+                <option value="12">12pt</option>
+              </select>
+              <select id="docx-hf-color" class="rb-select" style="width:76px">
+                <option value="666666" selected>灰</option>
+                <option value="000000">黑</option>
+                <option value="1f4e79">深蓝</option>
+                <option value="c00000">红</option>
+              </select>
+              <label class="chk" title="页眉下面、页脚上面加一条细分隔线（公文样式）"><input type="checkbox" id="docx-hf-rule" /> 分隔线</label>
+            </div>
+            <div class="srow docx-opt" title="页脚页码的写法；「保持原样」就用 PDF 里原有的文字">
+              <span>页码</span>
+              <select id="docx-pn-fmt" class="rb-select" style="width:104px">
+                <option value="keep" selected>保持原样</option>
+                <option value="zh">第 N 页 共 M 页</option>
+                <option value="slash">N / M</option>
+                <option value="en">Page N of M</option>
+              </select>
+              <label class="chk" title="双栏排版的书页：按「左栏读完再读右栏」的顺序排段落">分栏
+                <select id="docx-cols" class="rb-select" style="width:80px">
+                  <option value="auto" selected>自动识别</option>
+                  <option value="1">单栏</option>
+                  <option value="2">双栏</option>
+                </select>
+          <select id="docx-colw" class="rb-select" style="width:96px" title="Word 表格列宽算法：按原稿列间距，或按内容长度自适应（两者各占一半权重）"><option value="pitch" selected>列宽 原稿</option><option value="auto">列宽 内容</option></select>
+          <button class="btn mini" id="btn-scan-preset" title="扫描件一键增强：去底色 + 灰度 + 纠偏 + 裁白边 + 紧凑表格">扫描增强</button>
+          <button class="btn mini" id="btn-convert-reset" title="把转换面板所有选项恢复成默认值">恢复默认</button>
+              </label>
+            </div>
+            <div class="srow docx-opt" title="表格 CSV 的列分隔符；Excel 中文环境里用分号或制表符更少出错">
+              <span>分隔</span>
+              <select id="csv-sep" class="rb-select" style="width:74px">
+                <option value=",">逗号</option>
+                <option value=";">分号</option>
+                <option value="&#9;">制表符</option>
+              </select>
+              <input id="csv-cols" class="rb-input" style="width:64px" placeholder="全部列" title="只导出这几列（从 1 开始，逗号分隔，如 1,3）；留空=全部列" />
+              <input id="csv-rows" class="rb-input" style="width:64px" placeholder="全部行" title="只导出这几行（从 1 开始，支持 2-10，如 2-5）；留空=全部行" />
+            </div>
+            <button class="tool big" disabled title="需服务端渲染引擎">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/></svg><span>转 PPT</span>
+            </button>
+            <button class="tool big" id="btn-pdfa" title="转 PDF/A 归档格式（长期保存、字体嵌入、含 ICC 输出意图）">
+              <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v4h4"/><circle cx="12" cy="14" r="3.2"/><path d="M12 12v2l1.4 1"/></svg><span>PDF/A</span>
+            </button>
+            <button class="tool big" id="btn-extractimg" title="把 PDF 里内嵌的位图原样抽出来，打包成 ZIP">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M4 16l5-4 4 3 3-2 4 3"/><path d="M12 18v4M9.5 20.5L12 23l2.5-2.5"/></svg><span>提取图片</span>
+            </button>
+            <div class="srow docx-opt" title="提取图片时保存的格式：PNG 无损、JPEG 体积小、WebP 更小（旧版 Office 不认 WebP）">
+              <span>格式</span>
+              <select id="img-fmt" class="rb-select" style="width:82px">
+                <option value="image/png" selected>PNG</option>
+                <option value="image/jpeg">JPEG</option>
+                <option value="image/webp">WebP</option>
+              </select>
+            </div>
+
+            <button class="tool big" id="btn-tohtml" title="把每页渲染成图片并打包成离线 HTML">
+              <svg viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/></svg><span>转 HTML</span>
+            </button>
+          </div>
+          <div class="g-name">格式转换</div>
+        </div>
+        <div class="group">
+          <div class="g-body tip-body">
+            <p class="tip">PDF 正文是绘图指令，没有段落与表格语义。这里给你的不是「格式一模一样」，而是能用的文字稿：Word 按视觉行还原段落与字号（含分页，不还原图片与图文混排）；表格 CSV 按行列对齐识别，无线框也能认。</p>
+            <p class="tip">想要 100% 保版的 Word/PPT，还是得靠服务端排版引擎（LibreOffice），纯前端做不到，所以「转 PPT」仍是灰的。</p>
+            <p class="tip">「转 HTML」是把每页转成图片再拼成网页，文字不可选但版式 100% 一致，可离线打开。</p>
+            <p class="tip">「PDF/A」是归档标准：写入 /ID、ICC 输出意图与 XMP 元数据，适合长期存档与合规提交。</p>
+          </div>
+          <div class="g-name">为什么</div>
+        </div>
+      </div>
+
+      <!-- 导出 -->
+      <div class="rb-panel" data-panel="export">
+        <div class="export-sum-bar"><span id="export-sum" class="muted">—</span></div>
+        <div class="low-warn" id="export-lowwarn" hidden>
+          <div class="lw-row" id="lowwarn-lowrow" hidden>
+            <i class="lw-dot low"></i>
+            <span id="lowwarn-lowtext"></span>
+            <button class="btn mini" id="lowwarn-fix" title="在左侧只显示这些低清页，方便逐页重扫">只看这些页</button>
+          </div>
+          <div class="lw-row" id="lowwarn-mixrow" hidden>
+            <i class="lw-dot mix"></i>
+            <span id="lowwarn-mixtext"></span>
+            <button class="btn mini" id="lowwarn-mix" title="把纸张与首页不同的页选中，方便右键批量处理">选中混排页</button>
+            <button class="btn mini" id="lowwarn-fit" title="把尺寸不同的页等比缩放并居中到首页纸张，内容不裁切">统一成首页尺寸</button>
+          </div>
+          <button class="btn mini ghost" id="lowwarn-close" title="这次先不管">忽略</button>
+        </div>
+        <div class="export-done" id="export-done" hidden>
+          <span id="done-text">—</span>
+          <button class="btn mini ghost" id="done-prev" hidden title="和上一次导出逐项对比">上次</button>
+          <button class="btn mini" id="done-mark" hidden title="把这几个打标页在左边选中，方便再处理">看打标页</button>
+          <button class="btn mini" id="done-copy" title="把这次导出的体检结果复制成文字">复制</button>
+          <button class="btn mini ghost" id="done-close">关</button>
+        </div>
+        <div class="group">
+          <div class="g-body">
+            <button class="tool big primary-tool" id="btn-export" title="导出 PDF (Ctrl+S)">
+              <svg viewBox="0 0 24 24"><path d="M12 3v11"/><path d="M8 10l4 4 4-4"/><path d="M4 17v3h16v-3"/></svg><span>导出 PDF</span>
+            </button>
+            <button class="tool big" id="btn-print" title="按当前导出设置排版后直接打印 (Ctrl+P)">
+              <svg viewBox="0 0 24 24"><path d="M7 8V3h10v5"/><rect x="4" y="8" width="16" height="8" rx="1.5"/><path d="M7 16h10v5H7z"/></svg><span>打印</span>
+            </button>
+            <button class="tool big" id="btn-preview" title="按当前导出设置排一份连续预览，不自动调打印">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10"/><path d="M7 13h7"/><circle cx="17" cy="16" r="2.4"/></svg><span>预览</span>
+            </button>
+            <button class="tool big" id="btn-diagnose" title="把体检结论拼成一段文字复制，方便发给别人">
+              <svg viewBox="0 0 24 24"><path d="M4 5h16v10H4z"/><path d="M8 19h8"/><path d="M12 15v4"/><path d="M8 9h8"/><path d="M8 12h5"/></svg><span>诊断</span>
+            </button>
+            <button class="tool big" id="btn-png" title="导出当前页为 PNG 图片">
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.4"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg><span>导出 PNG</span>
+            </button>
+            <button class="tool big" id="btn-copyimg" title="把当前页复制成图片到剪贴板，可直接粘到微信/Word">
+              <svg viewBox="0 0 24 24"><rect x="8" y="3" width="13" height="15" rx="2"/><path d="M5 7v12a2 2 0 0 0 2 2h9"/></svg><span>复制为图片</span>
+            </button>
+          </div>
+          <div class="g-body" style="margin-top:3px">
+            <button class="btn mini" id="preset-print" title="打印预设：2x 清晰度 + 带标注 + 裁切标记 + 压图片，快速出纸、省内存">打印预设</button>
+            <button class="btn mini" id="preset-submit" title="投稿预设：3x 清晰度 + 不印标注 + 压图片（体积小，便于上传）">投稿预设</button>
+            <button class="btn mini" id="preset-archive" title="存档预设：3x 清晰度 + 带标注 + 贝茨编号 + 保留表单域（不压图片，保原质）">存档预设</button>
+          </div>
+          <div class="g-body" style="margin-top:3px">
+            <span class="fl">文件名</span>
+            <input id="export-name-tpl" type="text" placeholder="{name}" title="导出文件名模板：{name} 原文件名 / {date} 日期 / {time} 时间 / {pages} 页数 / {label} 当前页标签 / {range} 导出范围；留空就用原文件名" style="width:186px;height:22px;font-size:11px" />
+            <p class="tip name-prev" id="export-name-prev" hidden></p>
+          </div>
+          <div class="export-prev">
+            <div class="ep-canvas">
+              <canvas id="export-prev" width="1" height="1" title="点一下跳到这一页"></canvas>
+              <canvas id="export-prev-ov" width="1" height="1" aria-hidden="true"></canvas>
+            </div>
+            <div class="ep-side">
+              <div class="ep-cap" id="export-prev-cap">—</div>
+              <div class="ep-nav">
+                <button class="btn mini" id="ep-prev" title="预览上一页">‹</button>
+                <span id="export-prev-at" class="muted">-/-</span>
+                <button class="btn mini" id="ep-next" title="预览下一页">›</button>
+              </div>
+              <div class="ep-extra">
+                <label class="chk ep-chk" title="把会烧进 PDF 的标注叠在预览上"><input type="checkbox" id="ep-annots" checked /> 看标注</label>
+                <button class="btn mini" id="ep-zoom" title="放大看这一页，检查水印/页码/标注的位置">放大看</button>
+                <button class="btn mini" id="ep-orig" title="切到原图看：预览里不叠标注/水印/页码，方便对比导出前后的差别">看原图</button>
+              </div>
+              <div class="ep-est" id="export-est" title="按当前页整页转图估算，扫描件最准；文字页会偏大">预计：—</div>
+            </div>
+          </div>
+          <div class="g-name">输出 / 预设</div>
+        </div>
+        <div class="group">
+          <div class="g-body style-stack">
+            <div class="srow"><span>清晰度</span>
+              <select id="opt-dpi">
+                <option value="2">标准 2x</option>
+                <option value="3" selected>高清 3x</option>
+                <option value="4">超清 4x</option>
+              </select>
+            </div>
+            <div class="srow chk-row">
+              <label class="chk"><input type="checkbox" id="opt-annots" checked /> 导出标注</label>
+              <label class="chk"><input type="checkbox" id="opt-flatten" checked /> 扁平化表单</label>
+            </div>
+            <div class="srow"><span>字体</span><label class="file-label">加载 .ttf<input id="font-input" type="file" accept=".ttf,.otf" hidden /></label></div>
+            <div class="srow chk-row">
+              <label class="chk"><input type="checkbox" id="opt-bates" /> 贝茨编号</label>
+              <label class="chk"><input type="checkbox" id="opt-cropmark" /> 裁切标记</label>
+              <label class="chk" title="导出前自动按「瘦身 dpi」把页面里过大的图片重压一遍（文字层保留）"><input type="checkbox" id="opt-shrink" /> 导出时瘦身图片</label>
+              <label class="chk" title="导出前提醒还有没标「已解决」的批注"><input type="checkbox" id="opt-precheck" checked /> 导出前检查批注</label>
+              <label class="chk" title="在末尾附一页批注清单，清单里的页码可以点着跳回原页"><input type="checkbox" id="opt-summary" /> 附批注清单页</label>
+            <label class="chk" title="批注汇总页 / CSV / Markdown 只输出还没解决的批注"><input type="checkbox" id="opt-open-only" /> 批注只导未解决</label>
+            </div>
+            <div class="srow chk-row">
+              <label class="chk" title="导出时在一侧留出装订边：页面变宽/变高，内容整体平移，文字层保留"><input type="checkbox" id="opt-gutter" /> 装订边</label>
+              <select id="gutter-side" class="rb-select" style="max-width:78px" title="装订边加在哪一侧">
+                <option value="left">左侧</option>
+                <option value="right">右侧</option>
+                <option value="top">上方</option>
+                <option value="bottom">下方</option>
+                <option value="alternate">左右交替</option>
+              </select>
+              <input id="gutter-mm" class="rb-inp num" type="number" min="0" max="40" step="1" value="8" style="width:50px" title="装订边宽度（毫米）" />mm
+              <input id="gutter-range" class="rb-inp" style="width:64px" placeholder="全部页" title="只给这些页加装订边，如 1-3,5；留空=全部页" />
+              <select id="gutter-parity" class="rb-select" style="max-width:62px" title="只给奇数页或偶数页加装订边（双面打印常用）">
+                <option value="all">全部页</option>
+                <option value="odd">奇数页</option>
+                <option value="even">偶数页</option>
+              </select>
+              <select id="gutter-tint" class="rb-select" style="max-width:72px" title="预览里装订边示意的颜色（不影响导出，导出是空白边）">
+                <option value="gray">灰</option>
+                <option value="blue">蓝</option>
+                <option value="green">绿</option>
+                <option value="amber">琥珀</option>
+              </select>
+            </div>
+            <div class="srow"><span>编号</span>
+              <input id="bates-prefix" class="rb-inp" value="ABC-" size="5" />
+              <input id="bates-start" class="rb-inp" type="number" value="1" min="1" style="width:56px" />
+              <select id="bates-pad" class="rb-select" style="max-width:70px" title="编号位数：6 位适合上万页的卷宗，3 位适合小文档">
+                <option value="6">6 位</option>
+                <option value="5">5 位</option>
+                <option value="4">4 位</option>
+                <option value="3">3 位</option>
+              </select>
+              <input id="bates-size" class="rb-inp num" type="number" value="9" min="4" max="36" title="贝茨字号（pt）" /><input id="bates-color" type="color" value="#111827" title="贝茨颜色" />
+              <select id="bates-pos" class="rb-select" style="max-width:78px" title="贝茨编号打在页面的哪个角（导出的 PDF 里就是这里）">
+                <option value="bottom-right" selected>右下</option>
+                <option value="bottom-left">左下</option>
+                <option value="bottom-center">居中</option>
+                <option value="top-right">右上</option>
+              <option value="top-left">左上</option>
+              <option value="book">上下交错（奇下偶上）</option>
+              </select>
+            </div>
+            <div class="srow"><span>范围</span><input id="bates-range" class="rb-inp" style="width:110px" placeholder="全部页，如 3-10" title="贝茨编号只打在这些页，如 3-10；留空=全部页（与上面水印范围互不影响）" /><label class="chk" title="勾上则从范围第一页重新起号（只给正文编号时从 000001 开始），不勾则按物理页序连续编号"><input type="checkbox" id="bates-range-reset" checked /> 重新起号</label></div>
+            <div class="srow srow-2"><span>页码范围</span>
+              <input id="wm-range" class="rb-inp" placeholder="留空=全部，如 1-3,5" />
+              <button class="btn mini" id="btn-range-low" title="把导出范围设成所有低清页（图像等效低于 150 dpi 的扫描页）">只低清页</button>
+              <span class="srow-gap">预设</span>
+              <select id="preset-list" class="rb-select"><option value="">— 选择 —</option></select>
+            </div>
+            <div class="range-row">
+              <button class="btn" id="btn-preset-save">存预设</button>
+              <button class="btn" id="btn-preset-apply">套用</button>
+              <button class="btn" id="btn-preset-del">删除</button>
+              <button class="btn" id="btn-preset-export" title="把本地存的预设导出成 JSON 文件，换电脑/换浏览器后可以再导入">导出 JSON</button>
+              <button class="btn" id="btn-preset-import" title="从 JSON 文件导入预设（同名会覆盖）">导入 JSON</button>
+              <button class="btn" id="btn-export-reset" title="把导出设置恢复默认，并清掉记住的设置">重置</button>
+            </div>
+          </div>
+          <div class="g-name">导出设置</div>
+        </div>
+        <div class="group grow-group">
+          <div class="g-body tip-body">
+            <p class="tip" id="font-state">中文字体：未加载（首次写入中文时自动加载）</p>
+            <p class="tip">改字是「覆盖式」：盖掉原文再写新字，不重排段落；导出的 PDF 原有文本层仍保留。</p>
+          </div>
+          <div class="g-name">说明</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 主体 ===================== -->
+  <main>
+    <aside class="panel left">
+      <div class="panel-head reader-sidebar-head"><div class="sidebar-title"><span>页面 <b id="page-count">0</b></span><div><button class="mini" id="btn-insert" title="在末尾插入空白页" aria-label="添加空白页">＋</button><details class="side-actions"><summary title="书签操作">···</summary><div class="side-actions-panel"><button class="mini" id="btn-bm-add" title="把当前页加为书签（导出后写入目录）">＋书签</button>
+<button class="mini" id="btn-bm-prev" title="跳到上一个书签（Alt+↑）">↑书签</button>
+<button class="mini" id="btn-bm-next" title="跳到下一个书签（Alt+↓）">↓书签</button>
+<button class="mini" id="btn-bm-paste" title="粘贴一段目录文本，自动按缩进和页码生成书签">粘贴目录</button>
+<button class="mini" id="btn-bm-export" title="导出目录：Markdown / HTML / CSV">导出 ▾</button></div></details></div></div><div class="sidebar-views"><button id="btn-thumbs" class="mini active" aria-pressed="true">页面</button><button id="btn-outline" class="mini" title="书签目录">目录</button><button id="btn-annots" class="mini" title="批注清单">批注</button></div><div class="sidebar-filters"><select id="thumb-filter" class="rb-select" title="只看哪些页：全部 / 有批注 / 未解决 / 有书签 / 低清页 / 比对差异 / 改善 / 有匹配 / 不印页码 / 不在贝茨范围">
+            <option value="all">全部页</option>
+            <option value="annot">有批注</option>
+            <option value="open">未解决</option>
+            <option value="bm">有书签</option>
+            <option value="low">低清页</option>
+            <option value="diff">有比对差异</option>
+            <option value="better">有改善</option>
+            <option value="hit">有匹配</option>
+            <option value="nopn">不印页码</option>
+            <option value="nobates">不在贝茨范围</option>
+          </select><select id="thumb-size" class="rb-select" title="缩略图大小">
+            <option value="130">小</option>
+            <option value="192" selected>中</option>
+            <option value="260">大</option>
+          </select></div></div>
+      <div id="outline-list" class="outline-list" hidden></div>
+      <div id="annots-list" class="outline-list annots-list" hidden></div>
+      <div id="thumb-menu" class="ctx-menu" hidden></div>
+      <div id="thumb-list" class="thumb-list">
+        <p class="tip pad">还没有打开文件</p>
+      </div>
+    </aside>
+
+    <div id="side-resizer" class="side-resizer" title="拖动可调整左栏宽度，双击恢复默认（中）"></div>
+
+    <section id="stage">
+      <div id="text-edit-help" class="text-edit-help" hidden aria-label="PDF 编辑提示">
+        <p id="text-edit-message" role="status"></p>
+        <div><button id="btn-text-edit-mode" type="button">编辑文字</button><button id="btn-text-edit-add" type="button" hidden>添加文字</button><button id="btn-text-edit-original" type="button" title="将当前文档发送到原文编辑器，使用原字体编辑或长文本续页">原文编辑器</button><button id="btn-text-edit-ocr" type="button" hidden>OCR 识别</button></div>
+      </div>
+      <div id="viewport" class="viewport">
+        <div id="scroll-list" class="scroll-list" hidden></div>
+        <div id="page-wrap" class="page-wrap" hidden>
+          <canvas id="pdf-canvas"></canvas>
+          <div id="text-layer" class="text-layer"></div>
+          <canvas id="anno-canvas"></canvas>
+        </div>
+        <div id="obj-panel" class="obj-panel" hidden>
+          <div class="op-head"><span id="op-kind-ic" class="op-ic">□</span><span id="op-kind">对象</span><button class="mini" id="op-close" title="关闭面板">✕</button></div>
+          <div class="op-row" id="op-color-row"><label>颜色</label><input type="color" id="op-color" /></div>
+          <div class="op-row" id="op-width-row"><label>线宽</label><input type="range" id="op-width" min="1" max="8" step="0.5" /><span class="val" id="op-width-v">1</span></div>
+          <div class="op-row" id="op-size-row" hidden><label>字号</label><input type="number" id="op-size" class="rb-num" min="6" max="96" step="1" /><span class="val">pt</span></div>
+          <div class="op-row"><label>透明</label><input type="range" id="op-alpha" min="10" max="100" step="5" /><span class="val" id="op-alpha-v">100</span></div>
+          <div class="op-row" id="op-zrow"><button class="btn mini" id="op-front" title="放到最上层（导出时压住其它标注）">置顶</button><button class="btn mini" id="op-back" title="放到最下层">置底</button></div>
+          <div class="op-row" id="op-lockrow"><button class="btn mini" id="op-lock" title="锁定后不可选中、不响应擦除（防止误拖误删）；用编辑组的「解锁」恢复">锁定</button></div>
+          <div class="op-row" id="op-alignrow"><button class="btn mini" id="op-al-l" title="左对齐（多选时可用）">左</button><button class="btn mini" id="op-al-c" title="水平居中对齐（多选时可用）">中</button><button class="btn mini" id="op-al-r" title="右对齐（多选时可用）">右</button></div>
+          <div class="op-row" id="op-alignrow2"><button class="btn mini" id="op-al-t" title="上对齐（多选时可用）">上</button><button class="btn mini" id="op-al-m" title="垂直居中对齐（多选时可用）">中</button><button class="btn mini" id="op-al-b" title="下对齐（多选时可用）">下</button></div>
+          <div class="op-row" id="op-duprow"><button class="btn mini" id="op-dup" title="复制选中对象（Ctrl+D），副本向右下偏移 12pt">复制</button><button class="btn mini" id="op-style-copy" title="把当前对象的颜色/线宽/字号/透明度记下来">取样式</button><button class="btn mini" id="op-style-paste" title="把记下的样式贴到选中对象上">贴样式</button></div>
+          <div class="op-row" id="op-morerow"><button class="btn mini" id="op-dist-h" title="横排等距：至少选 3 个，首尾不动、中间均匀分布">横排等距</button><button class="btn mini" id="op-dist-v" title="纵排等距：至少选 3 个，首尾不动、中间均匀分布">纵排等距</button><button class="btn mini" id="op-rot90" title="顺时针旋转 90°（文字与表单域不旋转）">旋转 90°</button></div>
+          <div class="op-row op-grid" id="op-boxrow">
+            <label>X</label><input type="number" id="op-x" step="1" />
+            <label>Y</label><input type="number" id="op-y" step="1" />
+            <label>W</label><input type="number" id="op-w" step="1" min="1" />
+            <label>H</label><input type="number" id="op-h" step="1" min="1" />
+          </div>
+          <div class="op-row" id="op-pagerow"><button class="btn mini" id="op-page-h" title="把对象水平居中到整页">水平居中</button><button class="btn mini" id="op-page-v" title="把对象垂直居中到整页">垂直居中</button></div>
+          <div class="op-row" id="op-info-row"><span class="op-info" id="op-info">—</span></div>
+          <div class="op-row"><button class="btn mini" id="op-del">删除对象</button></div>
+        </div>
+        <div id="empty-hint" class="empty-hint">
+          <div class="welcome-label"><span></span> 文件在你的浏览器内处理</div>
+          <div class="welcome-symbol" aria-hidden="true"><svg viewBox="0 0 64 72"><path d="M12 4h27l13 13v48H12z"/><path d="M39 4v15h13M22 34h20M22 43h20M22 52h12"/></svg><span>PDF</span></div>
+          <h1>让每一份 PDF，更好用。</h1>
+          <p>拖入文件开始编辑，或从一张空白页面出发。</p>
+          <div class="welcome-actions"><button class="btn welcome-primary" data-welcome="btn-open">打开 PDF <span aria-hidden="true">↗</span></button><button class="btn" data-welcome="btn-new">新建空白文档</button><button class="welcome-demo" data-welcome="btn-demo">体验示例 →</button></div>
+          <div class="welcome-features"><span>标注与改字</span><i>·</i><span>合并与拆分</span><i>·</i><span>表单与 OCR</span><i>·</i><span>转换与导出</span></div>
+          <a class="welcome-editor" href="/tools/edit-my-pdf/">需要修改原有文字或长文本自动续页？打开原文编辑器 ↗</a>
+          <div id="eh-recent" class="eh-recent" hidden></div>
+        </div>
+      </div>
+
+      <div class="statusbar reader-bar">
+        <div class="reader-paging"><button id="reader-prev" class="mini" aria-label="上一页" title="上一页">‹</button><input id="page-input" type="text" value="1" aria-label="当前页码" title="输入页码并回车，也支持 +3、-2、50% 和 end"/><span class="reader-total">/ <b id="page-total">0</b></span><button id="reader-next" class="mini" aria-label="下一页" title="下一页">›</button></div>
+        <div class="reader-zoom"><button class="mini" data-zoom="out" aria-label="缩小" title="缩小">−</button><span id="zoom-label" class="zoom-label" hidden></span><select id="zoom-level" aria-label="缩放比例" title="100% 按标准 PDF 尺寸显示"><option value="current" hidden>100%</option><option value="page">适合整页</option><option value="width">适合宽度</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option><option value="input">输入比例…</option></select><button class="mini" data-zoom="in" aria-label="放大" title="放大">＋</button><button id="btn-fit" class="mini" title="适合页面宽度">宽度</button><button id="btn-fit-page" class="mini" title="显示完整页面">整页</button></div>
+        <details class="reader-options"><summary title="阅读与页面信息">阅读 <span aria-hidden="true">⌄</span></summary><div class="reader-options-panel"><div class="reader-option-actions"><button class="mini" id="btn-scroll">连续滚动</button><button class="mini" id="btn-spread">对开阅读</button><button class="mini" id="btn-focus">专注模式</button></div><div class="reader-history"><span>阅读历史</span><button class="mini" id="btn-back" title="返回上次浏览的页面" disabled>← 后退</button><button class="mini" id="btn-fwd" title="前进到已浏览的页面" disabled>前进 →</button></div><div class="sb-center reader-page-info">
+
+
+          <span id="sel-count" class="sb-sel" hidden></span>
+          <span id="anno-count" class="anno-count"></span>
+          <span id="page-annots" class="page-annots"></span>
+          <span id="page-label" class="page-label" hidden></span>
+          <span id="page-size" class="page-size"></span>
+          <span id="page-rot" class="page-rot"></span>
+          <span id="page-bm" class="page-bm"></span>
+          <span id="page-dpi" class="page-dpi"></span>
+          <span id="page-nopn" class="page-nopn" hidden title="这一页不印页码（点一下去页码设置）"></span>
+          <span id="page-bates" class="page-bates" hidden title="这一页会印的贝茨号（点一下去贝茨设置）"></span>
+          <span id="page-diff" class="page-diff" hidden title="点一下跳到下一处差异；悬停看清单；←/→ 逐页、Shift+←/→ 只走变差"></span></div></div></details>
+        <div class="sb-right">
+          <input id="search-input" type="text" placeholder="搜索文本…（“短语” · /正则/im）" title="普通词直接搜；“引号”包住是短语精确匹配；/斜杠/ 里是正则，结尾可加 i m s u" />
+          <button class="mini" id="search-prev" title="上一处">↑</button>
+          <button class="mini" id="search-next" title="下一处">↓</button>
+          <span class="search-tools"><button class="mini" id="btn-hi-all" title="把全文所有命中的文字一次性涂上高亮">全高亮</button>
+          <select id="hi-mode" class="rb-select" title="全高亮的匹配方式" style="width:88px;height:22px;font-size:11px">
+            <option value="any">包含即可</option>
+            <option value="case">区分大小写</option>
+            <option value="word">整词匹配</option>
+            <option value="wordcase">整词+大小写</option>
+          </select>
+          <select id="search-scope" class="rb-select" title="搜索范围：全文 / 只搜当前页 / 只搜左侧选中的页" style="width:74px;height:22px;font-size:11px">
+            <option value="all">全文</option>
+            <option value="page">本页</option>
+            <option value="sel">选中页</option>
+          </select><button class="mini lock" id="search-lock" title="锁定：面板一直展开，点别处不会自动收起">锁</button></span>
+          <span id="search-info" class="muted"></span>
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <div id="export-bar" class="export-bar" hidden><i></i></div>
+      </div>
+    </section>
+  </main>
+
+
+<div id="sp-mask" class="sp-mask" hidden>
+  <div class="sp-head">
+    <b>对开阅读</b>
+    <span class="muted" id="sp-info"></span>
+    <span class="sp-btns">
+      <button class="mini" id="sp-prev" title="上一对（←）">← 上一对</button>
+      <button class="mini" id="sp-next" title="下一对（→）">下一对 →</button>
+      <button class="mini" id="sp-close" title="关闭（Esc）">关闭</button>
+    </span>
+  </div>
+  <div class="sp-body" id="sp-body"></div>
+  <p class="sp-tip">滚轮或 ← → 翻页 · 点任意一页回到编辑器 · 只读预览，不改文件</p>
+</div>
+
+<div id="help-mask" class="help-mask" hidden>
+  <div class="help-box">
+    <div class="help-head">
+      <b>快捷键与操作</b>
+      <button id="help-close" title="关闭 (Esc)">✕</button>
+    </div>
+    <div class="help-cols">
+      <div>
+        <h4>标注工具</h4>
+        <p><kbd>V</kbd> 选择　<kbd>P</kbd> 画笔　<kbd>H</kbd> 高亮</p>
+        <p><kbd>R</kbd> 矩形　<kbd>O</kbd> 椭圆　<kbd>L</kbd> 直线</p>
+        <p><kbd>A</kbd> 箭头　<kbd>T</kbd> 文字　<kbd>W</kbd> 涂白</p>
+        <p><kbd>E</kbd> 改字　<kbd>X</kbd> 擦除　<kbd>I</kbd> 图片</p>
+        <p><kbd>N</kbd> 链接　<kbd>M</kbd> 测量</p>
+        <p><kbd>U</kbd> 下划线　<kbd>K</kbd> 删除线</p>
+        <h4>编辑</h4>
+        <p><kbd>Ctrl</kbd>+<kbd>Z</kbd> 撤销　<kbd>Ctrl</kbd>+<kbd>Y</kbd> 重做</p>
+        <p><kbd>Delete</kbd> 删除选中对象　<kbd>Esc</kbd> 取消/关闭</p>
+        <p><kbd>Ctrl</kbd>+<kbd>S</kbd> 导出 PDF</p>
+        <p><kbd>Ctrl</kbd>+<kbd>D</kbd> 复制选中对象　<kbd>Ctrl</kbd>+<kbd>K</kbd> 搜索功能</p>
+        <p><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> 微调 1pt（按住 <kbd>Shift</kbd> 走 10pt）</p>
+        <h4>页面</h4>
+        <p><kbd>PgUp</kbd> / <kbd>PgDn</kbd> 上一页 / 下一页</p>
+        <p><kbd>+</kbd> / <kbd>-</kbd> 放大 / 缩小　<kbd>0</kbd> 适应宽度</p>
+      </div>
+      <div>
+        <h4>鼠标</h4>
+        <p>缩略图：单击打开，<kbd>Ctrl</kbd>+单击多选，<kbd>Shift</kbd>+单击连选，拖动整组移动</p>
+        <p>表单域：双击改字段名 / 默认值</p>
+        <p>链接：选择工具下双击链接框可改网址 / 改成 #页码 / 清空删除</p>
+        <p>改字工具：点正文任一段落，弹窗里改写（覆盖式，不重排）</p>
+        <p>文字层：开启「选字复制」后可拖选，<kbd>Ctrl</kbd>+<kbd>C</kbd> 复制</p>
+        <h4>文件</h4>
+        <p>把 PDF 拖到页面中间即可打开；「合并」追加另一份 PDF</p>
+        <p>草稿自动存在本机 IndexedDB，关掉再开可恢复</p>
+        <p>「最近文件」保留最近 6 份，点一条直接重开</p>
+        <h4>右键菜单</h4>
+        <p>缩略图右键：压 150 dpi / 不印页码 / 去掉页眉页脚 / 复制这几页的文字 / 设为导出范围…</p>
+        <p>范围框右键：全部页 / 奇数页 / 偶数页 / 最后 3 页 / 前 3 页 / 当前页 / 选中的页</p>
+        <p>状态栏「页码/贝茨/低清/差异」胶囊右键：快速改设置或恢复</p>
+        <h4>说明</h4>
+        <p>提取文字可关掉「不带页码」，缩进档 0/2/4/8，表格可按 <kbd>|</kbd> 分格</p>
+        <p>导出文件名模板支持 <kbd>{name}</kbd> <kbd>{date}</kbd> <kbd>{time}</kbd> <kbd>{pages}</kbd> <kbd>{label}</kbd> <kbd>{range}</kbd></p>
+        <p>全部处理在本机浏览器完成，不上传任何文件；OCR 语言包也在本地</p>
+        <p>改字为覆盖式：白块盖住原文再写新字，不重排、原文字仍可被检索</p>
+      </div>
+    </div>
+  </div>
+</div>
+  <div id="drop-mask" class="drop-mask" hidden><div class="dm-box"><b>松手打开</b><span>支持 PDF 与图片（图片会转成页）</span></div></div>
+  <div id="epz-mask" class="dialog" hidden>
+    <div class="dialog-box epz-box">
+      <h3 id="epz-cap">预览</h3>
+      <div class="epz-wrap">
+        <div class="epz-canvas">
+          <canvas id="epz-canvas" width="1" height="1"></canvas>
+          <canvas id="epz-ov" width="1" height="1" aria-hidden="true"></canvas>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button id="epz-prev">‹ 上一页</button>
+        <span id="epz-at" class="muted">-/-</span>
+        <button id="epz-next">下一页 ›</button>
+        <button id="epz-close" class="primary">关闭</button>
+      </div>
+    </div>
+  </div>
+  <div id="diff-tip" class="diff-tip" hidden></div>
+  <div id="thumb-preview" class="thumb-preview" hidden><canvas></canvas><div class="tp-cap"></div></div>
+  <div id="toast" class="toast"></div>
+
+  <div id="meta-dlg" class="dialog" hidden>
+    <div class="dialog-box meta-box">
+      <h3>文档属性</h3>
+      <p class="tip">这四项会写进导出文件的属性里，阅读器的「文档信息」能看到</p>
+      <label class="ml"><span>标题</span><input id="meta-title" type="text" placeholder="留空则用文件名" /></label>
+      <label class="ml"><span>作者</span><input id="meta-author" type="text" placeholder="可选" /></label>
+      <label class="ml"><span>主题</span><input id="meta-subject" type="text" placeholder="可选" /></label>
+      <label class="ml"><span>关键词</span><input id="meta-keywords" type="text" placeholder="用逗号分隔，如 合同,2026" /></label>
+      <label class="ml"><span>创建</span><input id="meta-created" type="datetime-local" step="1" title="留空则用导出那一刻（导出会重建文档，原文件的时间戳默认会变）" /></label>
+      <label class="ml"><span>修改</span><input id="meta-modified" type="datetime-local" step="1" title="留空则用导出那一刻；填成和原件一样就相当于「保留原始时间戳」" /></label>
+      <p class="tip meta-hint" id="meta-date-hint"></p>
+      <div class="dialog-actions">
+        <button id="meta-cancel">取消</button>
+        <button id="meta-ok" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="dialog" class="dialog" hidden>
+    <div class="dialog-box">
+      <h3 id="dialog-title">改写文字</h3>
+      <p class="tip" id="dialog-sub"></p>
+      <textarea id="dialog-input" rows="3"></textarea>
+      <div class="dialog-actions">
+        <button id="dialog-cancel">取消</button>
+        <button id="dialog-ok" class="primary">确定</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
+
+

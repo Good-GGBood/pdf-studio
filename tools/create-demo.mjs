@@ -1,0 +1,30 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { PDFDocument, rgb } from '@cantoo/pdf-lib';
+import * as fontkitNs from '@cantoo/fontkit';
+const document = await PDFDocument.create();
+document.registerFontkit(fontkitNs.default || fontkitNs);
+const font = await document.embedFont(await readFile('public/fonts/NotoSansSC-Regular.ttf'), { subset: true });
+document.setTitle('PDF 工作台示例');
+document.setAuthor('好可以志源网');
+const first = document.addPage([595.28, 841.89]);
+first.drawText('PDF Studio 综合工作台', { x: 40, y: 780, size: 23, font, color: rgb(.08, .35, .32) });
+first.drawText('中文、表格、表单与原文编辑示例', { x: 40, y: 748, size: 13, font });
+for (const [index, row] of [['项目', '数量', '金额'], ['文档整理', '2', '128.00'], ['本机处理', '1', '无需上传']].entries()) {
+  const y = 660 - index * 44;
+  first.drawRectangle({ x: 40, y: y - 13, width: 510, height: 44, borderWidth: .7, borderColor: rgb(.65,.7,.7) });
+  for (const [column, word] of row.entries()) first.drawText(word, { x: 52 + column * 170, y, size: 12, font });
+}
+first.drawText('可填写表单：', { x: 40, y: 480, size: 14, font });
+const form = document.getForm();
+const contact = form.createTextField('contact.name');
+contact.setText('张三');
+contact.addToPage(first, { x: 40, y: 420, width: 230, height: 32, font });
+const check = form.createCheckBox('confirmed'); check.addToPage(first, { x: 40, y: 370, width: 18, height: 18 }); check.check();
+first.drawText('已确认示例内容', { x: 70, y: 373, size: 12, font });
+first.drawText('试试标注、页码、拆分或在原文编辑器继续处理。', { x: 40, y: 310, size: 12, font });
+const second = document.addPage([595.28, 841.89]);
+const image = await document.embedPng(await readFile('public/samples/demo-scan.png'));
+second.drawImage(image, { x: 40, y: 430, width: 510, height: 280 });
+second.drawText('第二页是图片，可用 OCR 识别中英文。', { x: 40, y: 370, size: 13, font });
+form.updateFieldAppearances(font);
+await writeFile('public/samples/demo.pdf', await document.save());
