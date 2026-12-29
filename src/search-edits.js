@@ -29,7 +29,7 @@ export function planSearchEdits(rows, byPage, pages, replacement) {
       const w = item.width * (right - left);
       const y = item.top + item.height * 0.55;
       const edit = replacement === null ? {
-        type:'highlight', points:[{ x, y }, { x:x+w, y }], color:'#ffd54f',
+        type:'highlight', text:item.str.slice(start,end), points:[{ x, y }, { x:x+w, y }], color:'#ffd54f',
         width:Math.max(6, item.height * 0.95), opacity:0.35
       } : {
         type:'retext', x, y:item.top, w:Math.max(w,4), h:item.height,

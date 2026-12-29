@@ -100,6 +100,7 @@ test('batch highlighter skips exact duplicates, not longer hits with the same st
   assert.equal(batch.changed,2);
   const marks = batch.staged.get(0).additions;
   assert.equal(marks.length,3);
+  assert.equal(marks.map(m => m.text).join('').replace(/\s/g,''),'PDFStudioPDFStudio');
   pages[0].model = marks;
   assert.equal(planSearchEdits(results,byPage,pages,null).changed,0);
   const shorter = await search('PD');

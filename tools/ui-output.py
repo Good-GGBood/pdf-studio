@@ -144,10 +144,105 @@ def summary(p):
     pages = read_pdf(path)
     assert len(pages) == 2 and "第 2 页" in pages[0]["text"]
     assert "共 1 条" in pages[1]["text"] and pages[1]["targets"] == [0]
+    assert "PDF Studio" in pages[1]["text"]
     g("#tab-export").click()
     g("#ribbon-export .office-details").first.click()
     g("#output-range").fill("2")
     assert read_pdf(save(p, "#output-save", "proof-scope.pdf"))[1]["targets"] == [0]
+
+
+def review(p):
+    load(p)
+    g = p.locator
+    rail = g("#annots-list")
+
+    def action(label):
+        return rail.get_by_text(label, exact=True)
+
+    g("#btn-find").click()
+    g("#search-input").fill("PDF Studio")
+    g("#search-input").press("Enter")
+    expect(g("#search-info")).to_contain_text("3 处")
+    g("#btn-hi-all").click()
+    g("#dialog-ok").click()
+    expect(g(".tb.an")).to_have_count(3)
+    p.keyboard.press("Escape")
+    g("#btn-annots").click()
+    expect(g(".annot-item")).to_have_count(3)
+    for group in ["筛选", "批量", "导出"]:
+        action(group).click()
+        assert rail.evaluate("el => el.scrollWidth <= el.clientWidth")
+    action("批量").click()
+    action("全选").click()
+    expect(g(".annot-check:checked")).to_have_count(3)
+    g(".af-pageonly input").check()
+    expect(g(".annot-check:checked")).to_have_count(1)
+    action("标为已解决").click()
+    expect(g(".ai-done-btn.on")).to_have_count(1)
+    action("导出").click()
+    with p.expect_download() as dl:
+        action("MD").click()
+    md = dl.value.path().read_text(encoding="utf-8")
+    assert "第 1 页" in md and "第 2 页" not in md and "第 3 页" not in md
+    assert md.count("data:image/") == 1 and "已解决" in md and "PDF Studio" in md
+    action("清除筛选").click()
+    expect(g(".ai-done-btn.on")).to_have_count(1)
+    g("#annots-range").fill("2,99")
+    action("分页 CSV").click()
+    expect(g("#toast")).to_contain_text("超出")
+    g("#annots-range").fill("2")
+    with p.expect_download() as dl:
+        action("分页 CSV").click()
+    with ZipFile(dl.value.path()) as z:
+        assert set(z.namelist()) == {"P2.csv","索引.csv"}
+    action("筛选").click()
+    g(".af-qtype input").check()
+    g(".af-q").fill("高亮")
+    expect(g(".annot-item")).to_have_count(3)
+    g(".af-q").fill("无匹配")
+    expect(g(".annot-item")).to_have_count(0)
+    action("清除筛选").click()
+    action("未解决 2").click()
+    expect(g(".annot-item")).to_have_count(2)
+    action("导出").click()
+    run(p, "#btn-theme")
+    assert rail.evaluate("el => el.scrollWidth <= el.clientWidth")
+    g(".panel.left").screenshot(path=OUT / "review-rail.png")
+
+
+def review_pagination(p):
+    load(p)
+    g = p.locator
+    g("#btn-find").click()
+    g("#search-input").fill("/[123]/g")
+    g("#search-input").press("Enter")
+    expect(g("#search-info")).to_contain_text("105 处")
+    g("#btn-hi-all").click()
+    g("#dialog-ok").click()
+    expect(g(".tb.an")).to_have_count(3)
+    p.keyboard.press("Escape")
+    set_option(p, "#opt-precheck", False)
+    set_option(p, "#opt-summary", True)
+    set_option(p, "#export-name-tpl", "notes-{pages}")
+    g("#tab-export").click()
+    with p.expect_popup() as window:
+        g('[data-command="btn-preview"]').click()
+    q = window.value
+    expect(q.locator("#total")).to_have_text("/ 6")
+    expect(q.locator(".pg").last).to_contain_text("批注清单 3/3")
+    q.locator("#number").fill("4")
+    q.locator("#number").press("Enter")
+    expect(q.locator(".pg").nth(3).locator("canvas")).to_be_visible()
+    q.locator(".pg").nth(3).screenshot(path=OUT / "review-summary.png")
+    with q.expect_download() as dl:
+        q.locator("#proof-save").click()
+    assert dl.value.suggested_filename == "notes-6.pdf"
+    pages = read_pdf(dl.value.path())
+    q.close()
+    assert len(pages) == 6
+    assert [len(pg["targets"]) for pg in pages[3:]] == [39,39,27]
+    assert all("共 105 条" in pg["text"] for pg in pages[3:])
+    assert {target for pg in pages[3:] for target in pg["targets"]} == {0,1,2}
 
 
 def raster(p):
@@ -245,7 +340,7 @@ def scan_and_ocr(p):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL") or None)
-        for case in (ranges, summary, raster, scan_and_ocr):
+        for case in (review, review_pagination, ranges, summary, raster, scan_and_ocr):
             errors = []
             p = browser.new_page(viewport={"width":1380, "height":860}, reduced_motion="reduce")
             p.set_default_timeout(16000)

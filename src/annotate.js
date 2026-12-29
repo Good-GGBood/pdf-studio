@@ -5,27 +5,6 @@ export { fabric };
 
 const INK_TYPES = new Set(['pen', 'highlight', 'line', 'arrow', 'measure']);
 
-/* 标注身份签名：用来在「从画布重建模型」时把 resolved 这类非图形状态带回去。
-   严格签名含宽高；宽松签名不含——文字标注的 w/h 是外框尺寸，从 fabric 反推时会变成
-   实测文本宽度（120 → 68 之类），只靠严格签名会让「已解决」在文字批注上悄悄丢掉。 */
-const annotSig = (m) =>
-  [
-    m.type,
-    Math.round(m.x || 0),
-    Math.round(m.y || 0),
-    Math.round(m.w || 0),
-    Math.round(m.h || 0),
-    (m.text || '').slice(0, 40),
-    m.points && m.points.length ? `${Math.round(m.points[0].x)},${Math.round(m.points[0].y)}` : ''
-  ].join('|');
-const annotSigLoose = (m) =>
-  [
-    m.type,
-    Math.round(m.x || 0),
-    Math.round(m.y || 0),
-    (m.text || '').slice(0, 40),
-    m.points && m.points.length ? `${Math.round(m.points[0].x)},${Math.round(m.points[0].y)}` : ''
-  ].join('|');
 const SHAPE_TYPES = new Set(['rect', 'ellipse', 'text', 'image', 'whiteout']);
 const DRAG_TYPES = new Set(['rect', 'ellipse', 'whiteout', 'field', 'link']);
 const FONT_STACK = '"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif';
@@ -157,6 +136,9 @@ export class Annotator {
       if (SHAPE_TYPES.has(m.type) || m.type === 'field' || m.type === 'link') {
         const obj = this._toFabric(m);
         if (obj) {
+          // Keep review state with this specific object, not a fuzzy
+          // coordinate signature shared by overlapping annotations.
+          if (m.resolved) obj.__resolved = true;
           if (m.locked) obj.__locked = true;
           this.canvas.add(obj);
         }
@@ -171,23 +153,16 @@ export class Annotator {
 
   serialize() {
     const s = this.scale || 1;
-    // 「已解决」是复核状态，不是图形属性；图形对象从画布重建时会丢，
-    // 所以按「类型 + 位置 + 尺寸 + 文字」的签名把它带回去
-    const done = new Set(this.model.filter((m) => m.resolved).map(annotSig));
-    const doneLoose = new Set(this.model.filter((m) => m.resolved).map(annotSigLoose));
     const out = this.model
       .filter((m) => INK_TYPES.has(m.type) || m.type === 'retext' || m.type === 'mark')
       .map((m) => ({ ...m }));
     for (const obj of this.canvas.getObjects()) {
       const m = this._fromFabric(obj, s);
       if (m) {
+        if (obj.__resolved) m.resolved = true;
         if (obj.__locked) m.locked = true;
         out.push(m);
       }
-    }
-    for (const m of out) {
-      if (m.resolved) continue;
-      if (done.has(annotSig(m)) || doneLoose.has(annotSigLoose(m))) m.resolved = true;
     }
     return out;
   }

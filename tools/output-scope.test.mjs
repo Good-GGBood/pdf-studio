@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { PDFDocument, degrees } from '@cantoo/pdf-lib';
 import { getDocument, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { setFontBuffer } from '../src/exporter.js';
-import { addGutter, addTextLayer, redactPages } from '../src/tools.js';
+import { addGutter, addTextLayer, redactPages, appendSummaryPage, summaryPageCount } from '../src/tools.js';
 import { checkedPages, outputIndexes, projectRange, gutterTargets, summaryRows, selectThumb } from '../src/export-scope.js';
 import { keywordMask, burnMasks, stripLayout } from '../src/raster-output.js';
 
@@ -123,5 +123,59 @@ test('OCR text on a 90 degree page is horizontal in the displayed viewport', asy
     const tx = Util.transform(page.getViewport({scale:1}).transform,item.transform);
     assert.ok(tx[0]>0 && Math.abs(tx[1])<0.001);
     assert.deepEqual(tx.slice(4),[40,80]);
+  } finally { await task.destroy(); }
+});
+
+test('all 96 rows, wrapped text, and links survive summary pagination', async () => {
+  setFontBuffer(readFileSync('public/fonts/NotoSansSC-Regular.ttf'));
+  const doc = await PDFDocument.create();
+  for (let i=0; i<3; i++) doc.addPage();
+  const rows = Array.from({length:96},(_,i) => ({
+    type:'文字', page:i%3+1, text:'ID'+String(i+1).padStart(3,'0') +
+      (i === 1 ? '长备注'.repeat(40)+'备注结束' : ''), xy:'10,20'
+  }));
+  assert.equal(summaryPageCount([]),0);
+  assert.equal(summaryPageCount(rows),3);
+  const data = await appendSummaryPage(await doc.save(),rows);
+  const task = getDocument({data,disableFontFace:true});
+  try {
+    const pdf = await task.promise;
+    assert.equal(pdf.numPages,6);
+    const targets = [];
+    let text = '';
+    for (let i=4; i<=pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const contents = (await page.getTextContent()).items.map(it => it.str).join('');
+      assert.ok(contents.includes('共 96 条') && contents.includes('第 '+i+' 页 / 共 6 页'));
+      text += contents;
+      for (const a of await page.getAnnotations()) targets.push(await pdf.getPageIndex(a.dest[0]));
+    }
+    assert.deepEqual(targets, rows.map(r => r.page-1));
+    assert.equal(new Set(text.match(/ID[0-9]{3}/g)).size,96);
+    assert.ok(text.includes('备注结束'));
+  } finally { await task.destroy(); }
+});
+
+test('one oversized review can span sheets without linking to the appendix', async () => {
+  setFontBuffer(readFileSync('public/fonts/NotoSansSC-Regular.ttf'));
+  const doc = await PDFDocument.create();
+  doc.addPage();
+  const rows = [{type:'文字',page:1,text:'甲'.repeat(2100)+'END'},
+    {type:'文字',page:2,text:'no target'}];
+  const opts = {size:'A5',notes:[{text:'last note',page:0}]};
+  const count = summaryPageCount(rows,opts);
+  assert.ok(count>1);
+  const task = getDocument({data:await appendSummaryPage(await doc.save(),rows,opts),disableFontFace:true});
+  try {
+    const pdf = await task.promise;
+    assert.equal(pdf.numPages,count+1);
+    let text = '';
+    for (let i=2; i<=pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      for (const a of await page.getAnnotations()) assert.equal(await pdf.getPageIndex(a.dest[0]),0);
+      text += (await page.getTextContent()).items.map(it => it.str).join('');
+    }
+    assert.equal(text.match(/甲/g).length,2100);
+    assert.ok(text.includes('END') && text.includes('last note'));
   } finally { await task.destroy(); }
 });

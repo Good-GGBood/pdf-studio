@@ -335,6 +335,10 @@ function releasePdfCache() {
   pageLabelTxt = [];
   $('#outline-list').replaceChildren();
   $('#annots-list').replaceChildren();
+  annotSel.clear();
+  annotClip = null;
+  annotSplitRange = '';
+  annotSection = '';
   $('#btn-thumbs').click();
   annotationHistory.clear();
   anno._undo = [];
@@ -620,6 +624,7 @@ async function showPage(i, opts = {}) {
     markActiveThumb();
     updatePageDpi();
     if (!pendingPage) finder.rendered();
+    if (!pendingPage && !$('#annots-list').hidden) renderAnnots();
   } catch (e) { if (revision === documentRevision) fail(e, '页面渲染失败'); } finally {
     busy = false;
     if (pendingPage) {
@@ -1298,12 +1303,13 @@ async function saveDiffPdf(opts = {}) {
     }
   }
   const thumbPages = (imgs.length ? Math.ceil(imgs.length / 15) : 0) + (imgsFixed.length ? Math.ceil(imgsFixed.length / 15) : 0);
+  const reportPages = T.summaryPageCount(rows,{notes});
   let out = await T.annotsSummaryPage(await bakePdf(), rows, {
     title: '比对报告',
     notes,
     links: true,
     footer: `${currentName()} · 比对于 ${new Date().toLocaleString('zh-CN')}${lastDiagCompare && lastDiagCompare.file ? ` · 来源 ${lastDiagCompare.file}` : ''} · 差异 ${order.length} 页${betterN ? `（含改善 ${betterN} 项）` : ''}${betterPageSet().size ? ` · 可跳过 ${betterPageSet().size} 页` : ''}${lowN ? ` · 低清 ${lowN} 页` : ''}`,
-    footerTotal: S.pages.length + 1 + thumbPages,
+    footerTotal: S.pages.length + reportPages + thumbPages,
     badge: { text: `差异 ${order.length} · 改善 ${betterPageSet().size}`, color: betterPageSet().size ? '#0d733d' : '#b81e26' },
     rowColors: { 变差: '#b81e26', 改善: '#0d733d', 低清页: '#8c5c05', 纸张变化: '#3d3d99' }
   });
@@ -1342,15 +1348,14 @@ async function saveDiffPdf(opts = {}) {
   }
   const summaryIdx = S.pages.length;
   if (diffThumbPages) {
-    out = await T.addPageLink(out, { from: summaryIdx, to: summaryIdx + 1, text: '跳到差异页附图 →', x: 44 });
+    out = await T.addPageLink(out, { from: summaryIdx, to: summaryIdx + reportPages, text: '跳到差异页附图 →', x: 44 });
   }
   if (imgsFixed.length) {
-    out = await T.addPageLink(out, { from: summaryIdx, to: summaryIdx + 1 + diffThumbPages, text: '跳到已修好页 →', x: diffThumbPages ? 148 : 44 });
+    out = await T.addPageLink(out, { from: summaryIdx, to: summaryIdx + reportPages + diffThumbPages, text: '跳到已修好页 →', x: diffThumbPages ? 148 : 44 });
   }
   await setDocument(out, baseName(currentName(), thumbs ? '-比对报告-附图.pdf' : '-比对报告.pdf'));
-  const last = S.pages.length - 1;
-  if (last > 0) await showPage(last, { noSave: true, noHist: true });
-  toast(`已生成比对报告（${rows.length} 页差异，已翻到末页）`, 'ok');
+  await showPage(summaryIdx, { noSave:true, noHist:true });
+  toast('已生成比对报告（' + rows.length + ' 条差异，已翻到报告首页）', 'ok');
 }
 
 function diffMarkdown() {
@@ -2675,6 +2680,8 @@ async function commitPageOrder(plan, focusId) {
     S.cur = target >= 0 ? target : map.get(current) ?? Math.min(current,pages.length-1);
     for (const p of plan) if (p.turn) annotationHistory.delete(p.id);
     remapPageData(map);
+    annotSel.clear();
+    annotSplitRange = '';
     anno.pageId = null;
     await renderThumbs();
     await showPage(S.cur,{noSave:true});
@@ -3828,7 +3835,8 @@ async function doExport(subset = null, preview = false, autoPrint = false) {
     assertCurrent();
     saveCurrent();
     const rows = $('#opt-summary')?.checked ? summaryRows(collectAnnotRows(),indexes) : [];
-    const pageCount = list.length + (rows.length ? 1 : 0);
+    const summaryCount = T.summaryPageCount(rows);
+    const pageCount = list.length + summaryCount;
     const filename = exportFileName(subset ? '-p' + list.length : '', pageCount, subset ? indexes : null);
     const bytes = await bakePdf({
       subset,
@@ -3858,7 +3866,7 @@ async function doExport(subset = null, preview = false, autoPrint = false) {
     if (rows.length) {
       label.textContent = '附批注清单…';
       out = await T.appendSummaryPage(out, rows);
-      note += '（附批注清单 ' + rows.length + ' 条）';
+      note += '（附批注清单 ' + rows.length + ' 条，共 ' + summaryCount + ' 页）';
     }
     assertCurrent();
     // 瘦身/装订边/清单页都会重建文档，页标签最后统一补一次
@@ -3871,7 +3879,7 @@ async function doExport(subset = null, preview = false, autoPrint = false) {
         subset ? '原第 ' + (i+1) + ' 页' : '',
         lowPageSet.has(i) ? '低清 ' + pageDpi(i) + ' dpi' : ''
       ].filter(Boolean).join(' · '));
-      if (rows.length) labels.push('批注清单');
+      for (let i=1; i<=summaryCount; i++) labels.push('批注清单 ' + i + '/' + summaryCount);
       await proof.show(out, filename, labels, autoPrint);
       if (!proof.closed()) toast('已生成 ' + pageCount + ' 页输出预览' + note, 'ok');
       return;
@@ -3930,7 +3938,7 @@ function paintNamePreview() {
   const tpl = ($('#export-name-tpl')?.value || '').trim();
   if (!tpl) { el.hidden = true; return; }
   el.hidden = false;
-  el.textContent = `最终文件名：${exportFileName('', S.pages.length + ($('#opt-summary').checked && collectAnnotRows().length ? 1 : 0))}`;
+  el.textContent = `最终文件名：${exportFileName('', S.pages.length + ($('#opt-summary').checked ? T.summaryPageCount(collectAnnotRows()) : 0))}`;
 }
 (function initNamePreview() {
   const el = $('#export-name-tpl');
@@ -4227,7 +4235,7 @@ function extraHint(name) {
       const parTxt = par === 'odd' ? ' · 奇数页' : par === 'even' ? ' · 偶数页' : '';
       return `${$('#gutter-mm')?.value || 15}mm · ${$('#gutter-side')?.value || 'left'} · 范围 ${$('#gutter-range')?.value || '全部'}${parTxt}`;
     }
-    if (name === '批注清单页') return '导出时在末尾追加一页批注清单';
+    if (name === '批注清单页') return '导出时在末尾追加批注清单，长内容自动分页';
     if (name.indexOf('差异') === 0) {
       const idxs = [...diffMarks.keys()].sort((a, b) => a - b).map((i) => i + 1);
       return `第 ${idxs.join('、')} 页和上次体检比对有变化，点一下跳到第一处`;
@@ -4272,7 +4280,9 @@ async function updateExportSum() {
   if (!list.length) { el.textContent = '还没有文档。新建或打开一个 PDF 后这里会显示导出摘要。'; return; }
   const rng = parseRange($('#wm-range')?.value || '', list.length);
   // 全文输出页数包括附加的批注清单，独立于水印作用范围。
-  const n = list.length + ($('#opt-summary').checked && collectAnnotRows().length ? 1 : 0);
+  const summary = $('#opt-summary').checked ? collectAnnotRows() : [];
+  const extraPages = T.summaryPageCount(summary);
+  const n = list.length + extraPages;
   const rngTxt = ($('#wm-range')?.value || '').trim();
   const allPages = list.map((_,i) => i);
   refreshLowWarn(allPages, list);
@@ -4305,11 +4315,7 @@ async function updateExportSum() {
     if (grng) bits.push(`第${grng}页`);
     extras.push(`装订边 ${bits.join(' ')}`);
   }
-  if ($('#opt-summary')?.checked) {
-    let rows = 0;
-    try { rows = collectAnnotRows().length; } catch { rows = 0; }
-    extras.push(`批注清单 ${rows} 条`);
-  }
+  if (extraPages) extras.push('批注清单 ' + summary.length + ' 条 · ' + extraPages + ' 页');
   if ($('#opt-shrink')?.checked) extras.push('图片瘦身');
   if (diffMarks.size) {
     let dw = 0;
@@ -6386,8 +6392,8 @@ function applyColorStatus(resolved) {
   if (annotColor === 'all') return toast('先在左边选一个颜色，再点这两个按钮', 'err');
   saveCurrent();
   let n = 0;
-  S.pages.forEach((p) => (p.model || []).forEach((m) => {
-    if ((m.color || '-') === annotColor) { m.resolved = resolved; n++; }
+  S.pages.forEach((p,i) => (p.model || []).forEach((m) => {
+    if ((m.color || '-') === annotColor && annotPasses(i,m)) { m.resolved = resolved; n++; }
   }));
   if (!n) return toast('这个颜色下没有批注', 'err');
   anno.load(S.pages[S.cur].model || []);
@@ -6402,7 +6408,7 @@ function applyPageStatus(resolved) {
   const model = S.pages[S.cur]?.model || [];
   if (!model.length) return toast('这一页没有批注', 'err');
   let n = 0;
-  model.forEach((m) => { if (!!m.resolved !== resolved) { m.resolved = resolved; n++; } });
+  model.forEach(m => { if (annotPasses(S.cur,m) && !!m.resolved !== resolved) { m.resolved = resolved; n++; } });
   if (!n) return toast(resolved ? '这一页的批注都已经是已解决' : '这一页的批注都还是未解决', 'err');
   anno.load(model);
   renderAnnots();
@@ -6506,15 +6512,14 @@ $('#btn-thumbindex').addEventListener('click', () => thumbIndexPage());
 
 /* 当前筛选是否生效（决定导出清单要不要只导筛选结果） */
 function annotFilterActive() {
-  return annotFilter !== 'all' || annotOnlyOpen || annotPageOnly || annotColor !== 'all' || !!annotQuery || annotStatus !== 'all';
+  return annotFilter !== 'all' || annotPageOnly || annotColor !== 'all' || !!annotQuery || annotStatus !== 'all';
 }
 /* 一条批注是否通过当前筛选：和 renderAnnots 里的判断保持一致 */
-function annotPasses(pi, m) {
+function annotPasses(pi, m, skipStatus = false) {
   if (annotFilter !== 'all' && m.type !== annotFilter) return false;
   if (annotPageOnly && pi !== S.cur) return false;
-  if (annotOnlyOpen && m.resolved) return false;
-  if (annotStatus === 'open' && m.resolved) return false;
-  if (annotStatus === 'done' && !m.resolved) return false;
+  if (!skipStatus && annotStatus === 'open' && m.resolved) return false;
+  if (!skipStatus && annotStatus === 'done' && !m.resolved) return false;
   if (annotColor !== 'all' && (m.color || '-') !== annotColor) return false;
   if (annotQuery) {
     const hay = `${annotBrief(m)} ${m.text || ''} ${m.name || ''}${annotQType ? ' ' + (ANNOT_NAMES[m.type] || m.type) : ''}`;
@@ -6550,11 +6555,14 @@ function collectAnnotRows(filtered = false) {
 
 async function annotsSummaryPageNow() {
   if (!needDoc()) return;
-  const rows = collectAnnotRows();
-  if (!rows.length) return toast('当前文档还没有标注');
+  const rows = collectAnnotRows(true);
+  if (!rows.length) return toast('没有符合当前筛选条件的批注');
   try {
-    const out = await T.annotsSummaryPage(await bakePdf(), rows, { title: annotsTitle(rows.length) });
+    const start = S.pages.length, revision = documentRevision, change = changeRevision;
+    const out = await T.annotsSummaryPage(await bakePdf({preserveEditable:true,watermark:false,pageno:false}), rows, { title:annotsTitle(rows.length), links:true });
+    if (revision !== documentRevision || change !== changeRevision) return toast('文档已更改，已取消生成汇总页。','warn');
     await setDocument(out, baseName(currentName(), '-批注汇总.pdf'));
+    await showPage(start,{noSave:true,noHist:true});
     toast(`已生成汇总页（${rows.length} 条）`, 'ok');
   } catch (e) { fail(e, '生成汇总页失败'); }
 }
@@ -6679,7 +6687,7 @@ function annotFilterNote() {
   if (!annotFilterActive()) return '';
   const parts = [];
   if (annotFilter !== 'all') parts.push(ANNOT_NAMES[annotFilter] || annotFilter);
-  if (annotOnlyOpen) parts.push('未解决');
+  if (annotStatus === 'open') parts.push('未解决');
   if (annotStatus === 'done') parts.push('已解决');
   if (annotPageOnly) parts.push(`第${S.cur + 1}页`);
   if (annotColor !== 'all') parts.push('按色');
@@ -6688,7 +6696,7 @@ function annotFilterNote() {
 }
 function annotFilterTag() {
   const note = annotFilterNote();
-  return note ? `-${note.split(' · ').join('-')}` : '';
+  return note ? '-' + note.split(' · ').join('-').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,64) : '';
 }
 function annotCsvRows() {
   const rows = [['页码', '类型', '内容', '状态', 'x', 'y', '宽', '高']];
@@ -6697,20 +6705,24 @@ function annotCsvRows() {
       if (openOnly() && m.resolved) continue;
       if (annotFilterActive() && !annotPasses(i, m)) continue;
       const t = ANNOT_NAMES[m.type] || m.type;
-      const text = m.text != null ? String(m.text).replace(/"/g, '""') : '';
+      const text = safeCsvCell(m.text ?? annotBrief(m));
       const box = m.x != null
         ? [Math.round(m.x), Math.round(m.y), Math.round(m.w || 0), Math.round(m.h || 0)]
         : m.points && m.points.length
           ? [Math.round(m.points[0].x), Math.round(m.points[0].y), '', '']
           : ['', '', '', ''];
-      rows.push([i + 1, t, `"${text}"`, m.resolved ? '已解决' : '待办', ...box]);
+      rows.push([i + 1, t, text, m.resolved ? '已解决' : '待办', ...box]);
     }
   });
   return rows;
 }
+function safeCsvCell(value) {
+  const text = String(value ?? '');
+  return csvCell(/^\s*[=+@-]/.test(text) ? "'" + text : text);
+}
 function csvText(rows) {
   const fnote = annotFilterNote();
-  const note = fnote ? [`# 筛选：${fnote}（共 ${rows.length - 1} 条）`] : [];
+  const note = fnote ? [csvCell('# 筛选：' + fnote + '（共 ' + (rows.length-1) + ' 条）')] : [];
   return '\ufeff' + note.concat(rows.map((r) => r.join(','))).join('\r\n');
 }
 function annotsCsvReport() {
@@ -6763,9 +6775,9 @@ async function askSplitTpl(cb) {
 async function annotsDocxSplit(by = 'page', tpl = '') {
   if (!needDoc()) return;
   saveCurrent();
-  const rng = ($('#annots-range')?.value || '').trim();
-  const picked = rng ? parseRange(rng, S.pages.length).map((i) => i + 1) : null;
-  const rows = collectAnnotRows(true).filter((r) => !picked || picked.includes(r.page));
+  const picked = splitAnnotScope();
+  if (!picked) return;
+  const rows = collectAnnotRows(true).filter(r => picked.has(r.page));
   if (!rows.length) return toast(picked ? '这些页没有批注' : '文档里还没有批注', 'err');
   const byColor = by === 'color';
   const byStatus = by === 'status';
@@ -6822,9 +6834,9 @@ async function annotsDocxSplit(by = 'page', tpl = '') {
 async function annotsXlsxSplit(by = 'page', tpl = '') {
   if (!needDoc()) return;
   saveCurrent();
-  const rng = ($('#annots-range')?.value || '').trim();
-  const picked = rng ? parseRange(rng, S.pages.length).map((i) => i + 1) : null;
-  const rows = collectAnnotRows(true).filter((r) => !picked || picked.includes(r.page));
+  const picked = splitAnnotScope();
+  if (!picked) return;
+  const rows = collectAnnotRows(true).filter(r => picked.has(r.page));
   if (!rows.length) return toast(picked ? '这些页没有批注' : '文档里还没有批注', 'err');
   const byColor = by === 'color';
   const byStatus = by === 'status';
@@ -6882,10 +6894,16 @@ async function annotsXlsxSplit(by = 'page', tpl = '') {
   toast(byColor ? `已按颜色拆成 ${byPage.size} 个 Excel` : byStatus ? `已按状态拆成 ${byPage.size} 个 Excel` : byType ? `已按类型拆成 ${byPage.size} 个 Excel` : `已按页拆成 ${byPage.size} 个 Excel`, 'ok');
 }
 
+function splitAnnotScope() {
+  try { return new Set(checkedPages(annotSplitRange,S.pages.length,'批注拆分页码').map(i => i+1)); }
+  catch (error) { toast(error.message,'warn'); $('#annots-range')?.focus(); return null; }
+}
 async function annotsCsvSplit() {
   if (!needDoc()) return;
   saveCurrent();
-  const all = annotCsvRows();
+  const picked = splitAnnotScope();
+  if (!picked) return;
+  const all = annotCsvRows().filter((row,i) => i === 0 || picked.has(row[0]));
   if (all.length === 1) return toast('当前文档没有批注', 'ok');
   const head = all[0];
   const byPage = new Map();
@@ -6902,7 +6920,7 @@ async function annotsCsvSplit() {
   }
   const fnote = annotFilterNote();
   const idxLines = [];
-  if (fnote) idxLines.push(`# 筛选：${fnote}（共 ${all.length - 1} 条批注）`);
+  if (fnote) idxLines.push(csvCell('# 筛选：' + fnote + '（共 ' + (all.length-1) + ' 条批注）'));
   idxLines.push(`# 共 ${byPage.size} 页有批注，合计 ${all.length - 1} 条（全文 ${S.pages.length} 页）`);
   const totalN = all.length - 1;
   idxLines.push('页码,条数,文件,占比');
@@ -8365,6 +8383,17 @@ function annotXY(m) {
   }
   return [Math.round(m.x || 0), Math.round(m.y || 0)];
 }
+function toggleReview(pi,mi) {
+  const spec = S.pages[pi];
+  if (!spec?.model?.[mi]) return;
+  const m = spec.model[mi];
+  m.resolved = !m.resolved;
+  if (pi === S.cur) anno.load(spec.model);
+  markDirty();
+  refreshBadges();
+  renderAnnots();
+}
+
 function showAnnotMenu(x, y, pi, mi, m) {
   const menu = $('#thumb-menu');
   if (!menu) return;
@@ -8422,10 +8451,7 @@ function showAnnotMenu(x, y, pi, mi, m) {
   items.push({
     text: m.resolved ? '标为未解决' : '标为已解决',
     run: () => {
-      m.resolved = !m.resolved;
-      if (pi === S.cur && anno.model[mi]) anno.model[mi].resolved = m.resolved;
-      markDirty();
-      renderAnnots();
+      toggleReview(pi,mi);
     }
   });
   items.push({ sep: true });
@@ -9080,9 +9106,11 @@ async function annotsMarkdown() {
   const lines = ['# __TITLE__', '', `导出时间：${new Date().toLocaleString('zh-CN')}`, ''];
   /* 顶部类型小计：先扫一遍再写，长清单一眼看出都是什么批注 */
   const tally = new Map();
-  for (const p of S.pages) {
-    for (const m of (p.model || [])) {
-      if (openOnly() && m.resolved) continue;
+  const groups = S.pages.map((p,pi) => ({
+    pi, p, list:(p.model || []).filter(m => !(openOnly() && m.resolved) && annotPasses(pi,m))
+  })).filter(group => group.list.length);
+  for (const {list} of groups) {
+    for (const m of list) {
       const k = ANNOT_NAMES[m.type] || m.type;
       tally.set(k, (tally.get(k) || 0) + 1);
     }
@@ -9093,18 +9121,13 @@ async function annotsMarkdown() {
   }
   let total = 0;
   /* 目录：长清单直接点锚点跳页 */
-  const tocPages = S.pages
-    .map((p, pi) => ({ pi, n: (p.model || []).filter((m) => !(openOnly() && m.resolved)).length }))
-    .filter((x) => x.n > 0);
+  const tocPages = groups.map(({pi,list}) => ({pi,n:list.length}));
   if (tocPages.length > 1) {
     lines.push('## 目录', '');
     for (const x of tocPages) lines.push(`- [第 ${x.pi + 1} 页（${x.n} 条）](#第-${x.pi + 1}-页)`);
     lines.push('');
   }
-  for (let pi = 0; pi < S.pages.length; pi++) {
-    const p = S.pages[pi];
-    const list = p.model || [];
-    if (!list.length) continue;
+  for (const {pi,p,list} of groups) {
     lines.push(`## 第 ${pi + 1} 页`, '');
     /* 每页配一张小图，Markdown 里直接看图对位置（失败不影响清单本身） */
     try {
@@ -9117,7 +9140,6 @@ async function annotsMarkdown() {
       lines.push(`![第 ${pi + 1} 页](${cv2.toDataURL('image/jpeg', 0.72)})`, '');
     } catch (err) { /* 忽略：清单仍然可用 */ }
     list.forEach((m, i) => {
-      if (openOnly() && m.resolved) return;
       total++;
       const name = ANNOT_NAMES[m.type] || m.type;
       const bits = [];
@@ -9142,7 +9164,7 @@ const ANNOT_NAMES = {
 };
 
 function annotBrief(m) {
-  if (m.type === 'text' || m.type === 'retext') return String(m.text || '').replace(/\s+/g, ' ').slice(0, 22);
+  if (m.type === 'text' || m.type === 'retext' || m.type === 'highlight') return String(m.text || '').replace(/\s+/g, ' ').slice(0, 22);
   if (m.type === 'field') return m.name || '';
   if (m.type === 'link') return m.url ? String(m.url).slice(0, 40) : `跳到第 ${m.page || 1} 页`;
   if (m.type === 'mark') return m.kind === 'strike' ? '删除线' : '下划线';
@@ -9244,7 +9266,7 @@ anno.onMeasure = async (m) => {
 const ANNOT_FILTER_KEY = 'pdfs_annot_filter';
 const annotMem = (() => { try { return JSON.parse(localStorage.getItem(ANNOT_FILTER_KEY) || '{}') || {}; } catch { return {}; } })();
 let annotFilter = ANNOT_NAMES[annotMem.type] ? annotMem.type : 'all';
-let annotOnlyOpen = !!annotMem.open;   // 只看未解决
+let annotSection = '', annotSplitRange = '';
 let annotSel = new Set();
 let annotByPage = false;
 let annotSort = (() => { try { return localStorage.getItem('pdfs_annot_sort') || 'page'; } catch { return 'page'; } })();
@@ -9257,12 +9279,12 @@ let annotFolded = new Set((() => {
 let annotQuery = annotMem.q || '';
 let annotQType = !!annotMem.qtype;   // 搜索时把类型名也算进去（搜「画笔」能命中画笔批注）   // 搜索词也记住，下次打开清单还是上次搜的
 let annotPageOnly = !!annotMem.page;   // 只看当前页的批注
-let annotStatus = ['all', 'open', 'done'].includes(annotMem.status) ? annotMem.status : 'all';   // 全部 / 只看未解决 / 只看已解决
+let annotStatus = annotMem.open ? 'open' : ['all', 'open', 'done'].includes(annotMem.status) ? annotMem.status : 'all';   // 全部 / 只看未解决 / 只看已解决
 annotMatchMode = ['any', 'case', 'word', 'wordcase'].includes(annotMem.qmode) ? annotMem.qmode : 'any';
 /* 筛选条件（类型 / 只看未解决 / 只看本页）跟着渲染一起存，下次打开清单还是这套筛选 */
 function saveAnnotFilter() {
   try {
-    localStorage.setItem(ANNOT_FILTER_KEY, JSON.stringify({ type: annotFilter, open: annotOnlyOpen, page: annotPageOnly, q: annotQuery, qtype: annotQType, status: annotStatus, qmode: annotMatchMode }));
+    localStorage.setItem(ANNOT_FILTER_KEY, JSON.stringify({ type: annotFilter, page: annotPageOnly, q: annotQuery, qtype: annotQType, status: annotStatus, qmode: annotMatchMode }));
   } catch { /* 忽略 */ }
 }
 /* 批注清单键盘导航：↑/↓ 逐条走，走到哪页就跳到哪页 */
@@ -9330,7 +9352,6 @@ function renderAnnots() {
     + Object.entries(ANNOT_NAMES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
   sel.value = annotFilter;
   sel.addEventListener('change', () => { annotFilter = sel.value; renderAnnots(); });
-  bar.appendChild(sel);
   const pageOnly = document.createElement('label');
   pageOnly.className = 'chk af-pageonly';
   pageOnly.title = '只显示当前页的批注（和其它筛选叠加）';
@@ -9339,9 +9360,10 @@ function renderAnnots() {
     annotPageOnly = e.target.checked;
     renderAnnots();
   });
-  bar.appendChild(pageOnly);
   const allM = [];
-  S.pages.forEach((p) => (p.model || []).forEach((mm) => allM.push(mm)));
+  S.pages.forEach((p,i) => (p.model || []).forEach(m => {
+    if (annotPasses(i,m,true)) allM.push(m);
+  }));
   const nAll = allM.length;
   const nOpen = allM.filter((mm) => !mm.resolved).length;
   const seg = document.createElement('div');
@@ -9352,10 +9374,10 @@ function renderAnnots() {
     sb.className = 'af-segb' + (annotStatus === v ? ' on' : '');
     sb.textContent = `${label} ${n}`;
     sb.title = v === 'open' ? '只看还没处理完的批注' : v === 'done' ? '只看已经标为已解决的批注' : '显示全部状态';
+    sb.setAttribute('aria-pressed',String(annotStatus === v));
     sb.addEventListener('click', () => { annotStatus = v; renderAnnots(); });
     seg.appendChild(sb);
   });
-  bar.appendChild(seg);
   if (annotFilterActive()) {
     const clr = document.createElement('button');
     clr.className = 'mini af-clear';
@@ -9363,7 +9385,6 @@ function renderAnnots() {
     clr.title = '把类型 / 本页 / 未解决 / 颜色 / 搜索词一次性复位';
     clr.addEventListener('click', () => {
       annotFilter = 'all';
-      annotOnlyOpen = false;
       annotPageOnly = false;
       annotStatus = 'all';
       annotColor = 'all';
@@ -9389,17 +9410,20 @@ function renderAnnots() {
     try { localStorage.setItem('pdfs_annot_fold', JSON.stringify([...annotFolded])); } catch { /* 忽略 */ }
     toast(anyOpen ? `已收起 ${gs.length} 个分组` : `已展开 ${gs.length} 个分组`, 'ok');
   });
-  bar.appendChild(foldBtn);
   const cnt = document.createElement('span');
   cnt.className = 'af-count';
   const md = document.createElement('button');
   md.className = 'mini';
   md.textContent = 'MD';
-  md.title = '把全部批注导出成 Markdown 清单';
+  md.title = '导出筛选后的批注和对应页缩略图';
   md.addEventListener('click', async () => {
+    const revision = documentRevision;
+    const name = baseName(currentName(), '-批注' + annotFilterTag() + '.md');
     const r = await annotsMarkdown();
+    if (revision !== documentRevision) return;
+    if (!r.total) return toast('没有符合当前筛选条件的批注','warn');
     const blob = new Blob([r.text], { type: 'text/markdown;charset=utf-8' });
-    download(blob, `${baseName(currentName(), '')}-批注.md`);
+    download(blob,name);
     toast(`已导出 ${r.total} 条批注`, 'ok');
   });
   const tplIn = document.createElement('input');
@@ -9412,7 +9436,6 @@ function renderAnnots() {
     annotTitleTpl = tplIn.value || '批注清单 · {name}';
     localStorage.setItem('pdfs_annot_title', annotTitleTpl);
   });
-  bar.appendChild(tplIn);
   const grp = document.createElement('label');
   grp.className = 'af-grp';
   grp.title = '把批注按页折叠成组';
@@ -9422,38 +9445,26 @@ function renderAnnots() {
   grpCb.addEventListener('change', () => { annotByPage = grpCb.checked; renderAnnots(); });
   grp.appendChild(grpCb);
   grp.appendChild(document.createTextNode('按页分组'));
-  const openLbl = document.createElement('label');
-  openLbl.className = 'af-grp';
-  openLbl.title = '只看还没处理的批注';
-  const openCb = document.createElement('input');
-  openCb.type = 'checkbox';
-  openCb.checked = annotOnlyOpen;
-  openCb.addEventListener('change', () => { annotOnlyOpen = openCb.checked; renderAnnots(); });
-  openLbl.appendChild(openCb);
-  openLbl.appendChild(document.createTextNode('只看未解决'));
-  bar.appendChild(openLbl);
-  const allN = S.pages.reduce((a, p) => a + (p.model || []).length, 0);
-  const doneN = S.pages.reduce((a, p) => a + (p.model || []).filter((m) => m.resolved).length, 0);
-  if (allN) {
-    const stat = document.createElement('div');
-    stat.className = 'annot-stat';
-    stat.title = '点一下切换「只看未解决」';
-    stat.innerHTML = `<span>未解决 ${allN - doneN}</span><i class="as-bar"><b style="width:${Math.round((doneN / allN) * 100)}%"></b></i><span>已解决 ${doneN} / ${allN}</span>`;
-    stat.addEventListener('click', () => { annotOnlyOpen = !annotOnlyOpen; renderAnnots(); });
-    bar.appendChild(stat);
-  }
   const qIn = document.createElement('input');
   qIn.type = 'search';
   qIn.className = 'af-q';
   qIn.placeholder = annotQType ? '搜文字 / 类型' : '搜文字';
   qIn.title = '搜索批注内容（摘要、文字批注）。勾上「含类型」后类型名也参与匹配';
   qIn.value = annotQuery;
-  qIn.addEventListener('input', () => {
-    annotQuery = qIn.value.trim();
+  qIn.setAttribute('aria-label','查找批注');
+  let composing = false;
+  const refreshQuery = () => {
+    if (composing || qIn.value === annotQuery) return;
+    const cursor = qIn.selectionStart;
+    annotQuery = qIn.value;
     renderAnnots();
-    const nq = $('#annots-list .af-q');
-    if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); }
-  });
+    const field = $('#annots-list .af-q');
+    field.focus({preventScroll:true});
+    field.setSelectionRange(cursor,cursor);
+  };
+  qIn.oncompositionstart = () => { composing = true; };
+  qIn.oncompositionend = () => { composing = false; refreshQuery(); };
+  qIn.oninput = refreshQuery;
   const qType = document.createElement('label');
   qType.className = 'chk af-qtype';
   qType.title = '搜索时把批注类型名也算进去（比如搜「画笔」「矩形」）';
@@ -9472,48 +9483,38 @@ function renderAnnots() {
     saveAnnotFilter();
     renderAnnots();
   });
-  bar.appendChild(qType);
-  bar.appendChild(qMode);
-  bar.appendChild(cnt);
-  bar.appendChild(md);
   const hb = document.createElement('button');
   hb.className = 'mini';
   hb.textContent = 'HTML';
   hb.title = '把批注连同每页缩略图导出成一份 HTML 报告（可离线打开、直接发出去）';
   hb.addEventListener('click', () => annotsHtmlReport());
-  bar.appendChild(hb);
   const cb2 = document.createElement('button');
   cb2.className = 'mini';
   cb2.textContent = 'CSV';
-  cb2.title = '把全部批注导出成 CSV 清单（Excel 直接打开）';
+  cb2.title = '把筛选后的批注导出成 CSV 清单';
   cb2.addEventListener('click', () => annotsCsvReport());
-  bar.appendChild(cb2);
   const cb3 = document.createElement('button');
   cb3.className = 'mini';
   cb3.textContent = 'CSV页';
   cb3.title = '按页拆成多个 CSV，打包成一个 zip（每页一个文件，适合按页分派修改）';
   cb3.addEventListener('click', () => annotsCsvSplit());
-  bar.appendChild(cb3);
   const pb = document.createElement('button');
   pb.className = 'mini';
   pb.textContent = '汇总页';
-  pb.title = '把批注清单排成文末一页（打印 / 归档用）';
+  pb.title = '将当前筛选结果附在文末，自动分页；正文仍包含所有页面';
   pb.addEventListener('click', () => annotsSummaryPageNow());
-  bar.appendChild(pb);
   const wb = document.createElement('button');
   wb.className = 'mini';
   wb.id = 'btn-annots-docx';
   wb.textContent = 'Word';
   wb.title = '把批注清单导成 Word 表格（页 / 类型 / 内容 / 坐标 / 状态）';
   wb.addEventListener('click', () => annotsDocxReport());
-  bar.appendChild(wb);
   const xb = document.createElement('button');
   xb.className = 'mini';
   xb.id = 'btn-annots-xlsx';
   xb.textContent = 'Excel';
   xb.title = '把批注清单导出成 Excel（一行一条，含状态列，数字列可直接排序筛选）';
   xb.addEventListener('click', () => annotsXlsxReport());
-  bar.appendChild(xb);
   const splitBtn = document.createElement('button');
   splitBtn.className = 'mini';
   splitBtn.textContent = '拆页 ▾';
@@ -9550,21 +9551,21 @@ function renderAnnots() {
   const rngInp = document.createElement('input');
   rngInp.id = 'annots-range';
   rngInp.className = 'rb-input';
-  rngInp.placeholder = '页码范围';
   rngInp.title = '只拆这些页，如 1-3,5；留空 = 全部有批注的页';
-  rngInp.style.width = '64px';
-  rngInp.style.height = '22px';
-  rngInp.style.fontSize = '10px';
-  bar.appendChild(rngInp);
-  bar.appendChild(splitBtn);
+  rngInp.value = annotSplitRange;
+  rngInp.setAttribute('aria-label','拆分批注页码范围');
+  rngInp.addEventListener('input', () => { annotSplitRange = rngInp.value; });
+  rngInp.placeholder = '拆分页码，如 1-3,5';
   const allBtn = document.createElement('button');
   allBtn.className = 'mini';
   allBtn.textContent = '全选';
   allBtn.title = '勾选当前列表里的全部批注';
   allBtn.addEventListener('click', () => {
-    document.querySelectorAll('#annots-list .annot-item .annot-check').forEach((cb) => {
-      if (!cb.checked) { cb.checked = true; cb.dispatchEvent(new Event('change')); }
-    });
+    const check = annotSel.size !== flat.length;
+    annotSel.clear();
+    if (check) for (const key of visible) annotSel.add(key);
+    for (const cb of box.querySelectorAll('.annot-check')) cb.checked = check;
+    selectedCount();
   });
   const doneSelBtn = document.createElement('button');
   doneSelBtn.className = 'mini';
@@ -9581,8 +9582,6 @@ function renderAnnots() {
   delSelBtn.textContent = '删除选中';
   delSelBtn.title = '删除已勾选的批注';
   delSelBtn.addEventListener('click', () => deleteSelectedAnnots());
-  bar.appendChild(doneSelBtn);
-  bar.appendChild(openSelBtn);
   const colorSel = document.createElement('select');
   colorSel.className = 'af-sort';
   colorSel.title = '按颜色筛选批注';
@@ -9631,11 +9630,6 @@ function renderAnnots() {
     markDirty();
     toast(`已粘贴 ${annotClip.length} 条批注到第 ${S.cur + 1} 页`);
   });
-  bar.appendChild(allBtn);
-  bar.appendChild(delSelBtn);
-  bar.appendChild(copyBtn);
-  bar.appendChild(pasteBtn);
-  bar.appendChild(colorSel);
   const colorDone = document.createElement('button');
   colorDone.className = 'mini';
   colorDone.textContent = '该色已解决';
@@ -9647,27 +9641,22 @@ function renderAnnots() {
   colorOpen.title = '把当前筛选颜色下的所有批注标为未解决';
   colorOpen.addEventListener('click', () => applyColorStatus(false));
 
-  bar.appendChild(colorDone);
-  bar.appendChild(colorOpen);
   const pageDone = document.createElement('button');
   pageDone.className = 'mini';
   pageDone.textContent = '本页已解决';
-  pageDone.title = '把当前这一页的所有批注标为已解决';
+  pageDone.title = '把本页筛选出的批注标为已解决';
   pageDone.addEventListener('click', () => applyPageStatus(true));
   const pageOpen = document.createElement('button');
   pageOpen.className = 'mini';
   pageOpen.textContent = '本页未解决';
-  pageOpen.title = '把当前这一页的所有批注标为未解决';
+  pageOpen.title = '把本页筛选出的批注标为未解决';
   pageOpen.addEventListener('click', () => applyPageStatus(false));
-  bar.appendChild(pageDone);
-  bar.appendChild(pageOpen);
   const batchCol = document.createElement('input');
   batchCol.type = 'color';
   batchCol.className = 'af-col';
   batchCol.value = '#e11d48';
   batchCol.title = '把勾选的批注统一改成这个颜色（立即生效，可撤销）';
   batchCol.addEventListener('change', () => applyAnnotBatch({ color: batchCol.value }));
-  bar.appendChild(batchCol);
   const batchW = document.createElement('select');
   batchW.className = 'af-sort';
   batchW.title = '把勾选的批注统一改成这个粗细';
@@ -9677,8 +9666,6 @@ function renderAnnots() {
     applyAnnotBatch({ width: +batchW.value });
     batchW.value = '';
   });
-  bar.appendChild(batchW);
-  bar.appendChild(grp);
   const sortSel = document.createElement('select');
   sortSel.className = 'af-sort';
   sortSel.id = 'annot-sort';
@@ -9695,8 +9682,48 @@ function renderAnnots() {
     try { localStorage.setItem('pdfs_annot_sort', annotSort); } catch {}
     renderAnnots();
   });
-  bar.appendChild(sortSel);
-  bar.appendChild(qIn);
+  const clear = bar.querySelector('.af-clear');
+  colorDone.disabled = colorOpen.disabled = annotColor === 'all';
+  foldBtn.disabled = !annotByPage;
+  const line = (...items) => {
+    const el = document.createElement('div');
+    el.className = 'af-line';
+    el.append(...items.filter(Boolean));
+    return el;
+  };
+  const choices = line();
+  choices.classList.add('af-actions');
+  const content = document.createElement('div');
+  content.className = 'af-tools';
+  const format = line(md,hb,cb2,wb,xb,pb);
+  format.classList.add('af-formats');
+  cb3.textContent = '分页 CSV';
+  splitBtn.textContent = '拆分文档';
+  sel.setAttribute('aria-label','批注类型');
+  const help = document.createElement('small');
+  help.textContent = '导出筛选结果，不按勾选项。汇总页附在全文后。' + (openOnly() ? '仅导出未解决项。' : '');
+  const panels = [
+    ['筛选', [line(qMode,qType),line(colorSel,sortSel),line(grp,foldBtn)]],
+    ['批量', [line(allBtn,copyBtn,pasteBtn),line(doneSelBtn,openSelBtn),
+      line(batchCol,batchW,delSelBtn),line(colorDone,colorOpen),line(pageDone,pageOpen)]],
+    ['导出', [help,tplIn,format,rngInp,line(cb3,splitBtn)]]
+  ];
+  function expand(section) {
+    annotSection = section;
+    for (const btn of choices.children) btn.setAttribute('aria-expanded',String(btn.textContent === section));
+    content.hidden = !section;
+    content.replaceChildren(...(panels.find(([name]) => name === section)?.[1] || []));
+  }
+  for (const [name] of panels) {
+    const button = document.createElement('button');
+    button.className = 'mini';
+    button.textContent = name;
+    button.onclick = () => expand(annotSection === name ? '' : name);
+    choices.append(button);
+  }
+  bar.replaceChildren(line(qIn,pageOnly),seg,line(sel,cnt),choices,content);
+  if (clear) bar.append(clear);
+  expand(annotSection);
   box.appendChild(bar);
 
   /* 类型统计条：一眼看出各类批注各有多少条，点一下只看这一类 */
@@ -9725,24 +9752,19 @@ function renderAnnots() {
   let total = 0;
   let group = null;
   let groupPi = -1;
-  // 先收集过滤后的批注再输出：排序要跨页，嵌套 append 做不到
   const flat = [];
-  S.pages.forEach((p, pi) => {
-    (p.model || []).forEach((m, mi) => {
-      total++;
-      if (annotFilter !== 'all' && m.type !== annotFilter) return;
-      if (annotPageOnly && pi !== S.cur) return;
-      if (annotOnlyOpen && m.resolved) return;
-      if (annotStatus === 'open' && m.resolved) return;
-      if (annotStatus === 'done' && !m.resolved) return;
-      if (annotColor !== 'all' && (m.color || '-') !== annotColor) return;
-      if (annotQuery) {
-        const hay = `${annotBrief(m)} ${m.text || ''} ${m.name || ''}${annotQType ? ' ' + (ANNOT_NAMES[m.type] || m.type) : ''}`;
-        if (!annotRe().test(hay)) return;
-      }
-      flat.push({ pi, mi, m });
-    });
-  });
+  S.pages.forEach((p,pi) => (p.model || []).forEach((m,mi) => {
+    total++;
+    if (annotPasses(pi,m)) flat.push({pi,mi,m});
+  }));
+  // Index-based selections must not survive a filter or structural change
+  // when their old targets have disappeared.
+  const visible = new Set(flat.map(({pi,mi}) => pi + ':' + mi));
+  for (const key of annotSel) if (!visible.has(key)) annotSel.delete(key);
+  function selectedCount() {
+    cnt.textContent = annotSel.size ? '已选 ' + annotSel.size + ' 条' : flat.length + ' / ' + total + ' 条';
+    allBtn.textContent = flat.length && annotSel.size === flat.length ? '取消全选' : '全选';
+  }
   const byPos = (a, b) => a.pi - b.pi || a.mi - b.mi;
   if (annotSort === 'open') flat.sort((a, b) => (a.m.resolved ? 1 : 0) - (b.m.resolved ? 1 : 0) || byPos(a, b));
   else if (annotSort === 'done') flat.sort((a, b) => (b.m.resolved ? 1 : 0) - (a.m.resolved ? 1 : 0) || byPos(a, b));
@@ -9780,9 +9802,7 @@ function renderAnnots() {
             if (group.open) annotFolded.add(pi); else annotFolded.delete(pi);
             try { localStorage.setItem('pdfs_annot_fold', JSON.stringify([...annotFolded])); } catch { /* 忽略 */ }
           });
-          const shown = (S.pages[pi].model || []).filter((x) => (annotFilter === 'all' || x.type === annotFilter) && (!annotOnlyOpen || !x.resolved)
-            && (annotStatus !== 'open' || !x.resolved) && (annotStatus !== 'done' || x.resolved)
-            && (!annotQuery || annotRe().test(`${annotBrief(x)} ${x.text || ''} ${x.name || ''}${annotQType ? ' ' + (ANNOT_NAMES[x.type] || x.type) : ''}`)));
+          const shown = (S.pages[pi].model || []).filter(x => annotPasses(pi,x));
           const k = shown.length;
           const kOpen = shown.filter((x) => !x.resolved).length;
           sum.textContent = `第 ${pi + 1} 页 · ${k} 条` + (k && kOpen !== k ? `（未解决 ${kOpen}）` : '');
@@ -9820,9 +9840,7 @@ function renderAnnots() {
       doneBtn.title = m.resolved ? '标为未解决' : '标为已解决（处理完了）';
       doneBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        m.resolved = !m.resolved;
-        if (pi === S.cur && anno.model[mi]) anno.model[mi].resolved = m.resolved;   // 同步给画布层，别被 saveCurrent 覆盖
-        renderAnnots();
+        toggleReview(pi,mi);
       });
       row.appendChild(doneBtn);
       const cb = document.createElement('input');
@@ -9834,6 +9852,7 @@ function renderAnnots() {
       cb.addEventListener('change', () => {
         const key = `${pi}:${mi}`;
         if (cb.checked) annotSel.add(key); else annotSel.delete(key);
+        selectedCount();
       });
       row.appendChild(cb);
       const dot = document.createElement('i');
@@ -9863,7 +9882,7 @@ function renderAnnots() {
       });
     host.appendChild(row);
   }
-  cnt.textContent = total ? `${n} / ${total} 条` : '';
+  selectedCount();
   if (!n) {
     const tip = document.createElement('p');
     tip.className = 'annot-empty';
@@ -9880,8 +9899,10 @@ async function deleteSelectedAnnots() {
     if (!byPage.has(pi)) byPage.set(pi, []);
     byPage.get(pi).push(mi);
   }
+  const revision = documentRevision, change = changeRevision;
   const ok = await confirmDialog('删除选中的批注？', `共 ${annotSel.size} 条，删除后不可撤销。`);
   if (!ok) return;
+  if (revision !== documentRevision || change !== changeRevision) return toast('文档已改变，请重新选择','warn');
   let removed = 0;
   let touchedCur = false;
   for (const [pi, list] of byPage) {
@@ -9892,6 +9913,7 @@ async function deleteSelectedAnnots() {
     });
   }
   annotSel.clear();
+  markDirty();
   if (touchedCur && S.pages[S.cur]) anno.load(S.pages[S.cur].model || []);
   renderAnnots();
   updateChrome();
@@ -9964,6 +9986,7 @@ function removeAnnot(pi, mi) {
   saveCurrent();
   const p = S.pages[pi];
   if (!p || !p.model || mi >= p.model.length) return;
+  annotSel.clear();
   p.model.splice(mi, 1);
   if (pi === S.cur) anno.load(p.model);
   markDirty();

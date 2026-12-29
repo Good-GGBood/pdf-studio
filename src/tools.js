@@ -932,152 +932,125 @@ export const hexColor = (h) => {
   return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
 };
 
-async function drawSummaryPage(doc, rows, { size = 'A4', title = '批注清单', links = false, notes = [], rowColors = null, footer = '', footerTotal = 0, badge = null } = {}) {
-  const font = await withFont(doc);
-  const [W, H] = SIZES[size] || SIZES.A4;
-  const page = doc.addPage([W, H]);
-  const m = 44;
-  const fs = 9;
-  const lh = 15;
-  const gray = rgb(0.42, 0.45, 0.5);
-  const dark = rgb(0.1, 0.11, 0.13);
-  const blue = rgb(0.1, 0.43, 1);
-  const pushAnnot = (dict) => {
-    let arr = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
-    if (!arr) {
-      arr = doc.context.obj([]);
-      page.node.set(PDFName.of('Annots'), arr);
+// Use the same deterministic line breaks for the UI page count and the PDF.
+// The painter also measures each line with the actual embedded font.
+function wrapReportText(value, width) {
+  const limit = Math.max(1, Math.floor(width / 9));
+  const lines = [];
+  for (const paragraph of String(value ?? '').split(/\r\n?|\n/)) {
+    let line = '', used = 0;
+    for (const ch of paragraph.replace(/\t/g,'    ')) {
+      const units = /[ilI1,.:;!| ']/.test(ch) ? .4 : /[a-zA-Z0-9]/.test(ch) && !/[WMwm]/.test(ch) ? .65 : 1;
+      if (used + units > limit) { lines.push(line); line = ''; used = 0; }
+      line += ch;
+      used += units;
     }
-    arr.push(dict);
-  };
-
-  page.drawText(title, { x: m, y: H - m - 12, size: 16, font, color: dark });
-  if (badge && badge.text) {
-    const bw = font.widthOfTextAtSize(badge.text, 8) + 14;
-    page.drawRectangle({
-      x: W - m - bw, y: H - m - 21, width: bw, height: 16,
-      color: hexColor(badge.color || '#3d3d99'), borderWidth: 0
-    });
-    page.drawText(badge.text, {
-      x: W - m - bw + 7, y: H - m - 16, size: 8, font, color: rgb(1, 1, 1)
-    });
+    lines.push(line);
   }
-  const tally = new Map();
-  for (const r of rows) tally.set(r.type, (tally.get(r.type) || 0) + 1);
-  const subtotal = [...tally.entries()].map(([k, v]) => `${k} ${v}`).join(' · ');
-  page.drawText(`共 ${rows.length} 条 · ${new Date().toLocaleString('zh-CN')}`, {
-    x: m, y: H - m - 30, size: fs, font, color: gray
-  });
-  if (subtotal) {
-    page.drawText(subtotal, { x: m, y: H - m - 44, size: fs, font, color: gray });
-  }
-
-  const cols = [
-    { key: 'page', title: '页', w: 30 },
-    { key: 'type', title: '类型', w: 54 },
-    { key: 'text', title: '内容', w: W - m * 2 - 30 - 54 - 82 },
-    { key: 'xy', title: '坐标', w: 82 }
-  ];
-  let y = H - m - (subtotal ? 68 : 54);
-  const drawRow = (vals, header) => {
-    let x = m;
-    for (let i = 0; i < cols.length; i++) {
-      const c = cols[i];
-      let text = String(vals[i] ?? '');
-      if (c.key === 'text') {
-        const max = c.w - 6;
-        let line = '';
-        for (const ch of text) {
-          if (font.widthOfTextAtSize(line + ch, fs) > max) break;
-          line += ch;
-        }
-        text = line.length < String(vals[i] ?? '').length ? line + '…' : line;
-      }
-      const rcHex = !header && rowColors && rowColors[String(vals[1] ?? '')];
-      page.drawText(text, { x, y, size: fs, font, color: header ? gray : rcHex ? hexColor(rcHex) : dark });
-      x += c.w;
-    }
-    y -= lh;
-  };
-
-  drawRow(cols.map((c) => c.title), true);
-  page.drawLine({
-    start: { x: m, y: y + 11 }, end: { x: W - m, y: y + 11 },
-    thickness: 0.6, color: rgb(0.82, 0.84, 0.88)
-  });
-
-  let shown = 0;
-  const lastPage = doc.getPageCount() - 1;
-  for (const r of rows) {
-    if (y < m + 24) break;
-    drawRow([r.page, r.type, r.text, r.xy], false);
-    shown++;
-    const pn = Math.round(+r.page);
-    if (links && pn >= 1 && pn <= lastPage) {
-      const dest = doc.context.obj([doc.getPage(pn - 1).ref, PDFName.of('Fit')]);
-      const dict = doc.context.obj({
-        Type: 'Annot',
-        Subtype: 'Link',
-        Rect: [m - 3, y + 3, m + cols[0].w + cols[1].w - 2, y + lh - 2],
-        Border: [0, 0, 0],
-        C: [0.1, 0.43, 1],
-        F: 4
-      });
-      dict.set(PDFName.of('Dest'), dest);
-      pushAnnot(dict);
-    }
-  }
-  if (shown < rows.length) {
-    page.drawText(`（还有 ${rows.length - shown} 条未列出，可用「导出批注清单 CSV」拿全量）`, {
-      x: m, y: Math.max(m, y), size: fs, font, color: gray
-    });
-  }
-  if (notes.length) {
-    let ny = Math.max(m + 18, y) - 16;
-    if (ny > m + 10) page.drawText('建议动作', { x: m, y: ny, size: fs + 1, font, color: dark });
-    ny -= lh;
-    for (const raw of notes) {
-      if (ny < m) break;
-      const isObj = raw && typeof raw === 'object';
-      const src = String(isObj ? raw.text : raw);
-      let line = '';
-      for (const ch of src) {
-        if (font.widthOfTextAtSize(line + ch, fs) > W - m * 2 - 10) break;
-        line += ch;
-      }
-      if (line.length < src.length) line += '…';
-      const str = '• ' + line;
-      const noteCol = isObj && raw.color ? hexColor(raw.color) : gray;
-      page.drawText(str, { x: m, y: ny, size: fs, font, color: noteCol });
-      const pn = isObj && Number.isInteger(raw.page) ? raw.page + 1 : 0;
-      if (links && pn >= 1 && pn <= lastPage) {
-        const dest = doc.context.obj([doc.getPage(pn - 1).ref, PDFName.of('Fit')]);
-        const tw = font.widthOfTextAtSize(str, fs);
-        const dict = doc.context.obj({
-          Type: 'Annot',
-          Subtype: 'Link',
-          Rect: [m - 2, ny - 2, m + Math.min(tw + 2, W - m * 2), ny + fs + 1],
-          Border: [0, 0, 0],
-          C: [0.1, 0.43, 1],
-          F: 4
-        });
-        dict.set(PDFName.of('Dest'), dest);
-        pushAnnot(dict);
-      }
-      ny -= lh;
-    }
-  }
-  if (footer) {
-    const pn = doc.getPageCount();
-    const tot = footerTotal || pn;
-    page.drawText(`${footer} · 第 ${pn} 页 / 共 ${tot} 页`, {
-      x: m, y: m - 16, size: 7.5, font, color: gray
-    });
-  }
-  return page;
+  return lines;
 }
 
-/* 清单页单独成文件：跳转链接指向本文件自己的页，再转存会失效 */
+function reportLayout(rows, {size = 'A4', notes = []} = {}) {
+  const [width,height] = SIZES[size] || SIZES.A4;
+  const margin = 38, lineHeight = 17;
+  const bodyWidth = width - 2*margin;
+  const textWidth = bodyWidth - 36 - 61 - 76 - 10;
+  const capacity = Math.floor((height - 132 - 60) / lineHeight) + 1;
+  const sheets = [[]];
+  function place(item, lines) {
+    let start = 0;
+    while (start < lines.length) {
+      let sheet = sheets[sheets.length-1];
+      let space = capacity - sheet.reduce((n,entry) => n + entry.lines.length,0);
+      if (space === 0 || (start === 0 && lines.length <= capacity && lines.length > space)) {
+        sheets.push(sheet = []);
+        space = capacity;
+      }
+      sheet.push({...item, continued:start > 0, lines:lines.slice(start, start+space)});
+      start += space;
+    }
+  }
+  for (const row of rows) place({row}, wrapReportText(row.text, textWidth));
+  for (const note of notes) {
+    const info = typeof note === 'string' ? {text:note} : note;
+    place({note:info},wrapReportText(info.text,bodyWidth-62));
+  }
+  return {width,height,margin,bodyWidth,textWidth,lineHeight,sheets};
+}
+
+export function summaryPageCount(rows, options) {
+  return rows.length || options?.notes?.length ? reportLayout(rows,options).sheets.length : 0;
+}
+
+async function drawSummaryPage(doc, rows, options = {}) {
+  const {title = '批注清单', links = false, rowColors, footer = '', footerTotal, badge} = options;
+  if (!rows.length && !options.notes?.length) return;
+  const font = await withFont(doc);
+  const {width:W,height:H,margin:m,bodyWidth,textWidth,lineHeight,sheets} = reportLayout(rows,options);
+  const gray = hexColor('#53647c'), dark = hexColor('#15243a'), blue = hexColor('#2456cf');
+  const originalCount = doc.getPageCount();
+  const total = footerTotal || originalCount + sheets.length;
+  const tally = new Map();
+  for (const r of rows) tally.set(r.type,(tally.get(r.type) || 0)+1);
+  const subtotal = [...tally].map(([key,n]) => key + ' ' + n).join('   ·   ');
+  const generated = new Date().toLocaleString('zh-CN');
+  for (const [index,entries] of sheets.entries()) {
+    const page = doc.addPage([W,H]);
+    function write(value, x, y, width, size = 9, color = dark) {
+      const text = String(value ?? '').replace(/[\r\n\t]/g,' ');
+      if (!text) return;
+      const measured = font.widthOfTextAtSize(text,size);
+      page.drawText(text,{x,y,size:measured > width ? size*width/measured : size,font,color});
+    }
+    const annotations = doc.context.obj([]);
+    function link(target, x, y, width, height) {
+      if (!links || !Number.isInteger(target) || target < 0 || target >= originalCount) return;
+      annotations.push(doc.context.obj({
+        Type:'Annot', Subtype:'Link', Rect:[x,y,x+width,y+height], Border:[0,0,0], F:4,
+        Dest:[doc.getPage(target).ref,PDFName.of('Fit')]
+      }));
+    }
+    const label = badge?.text || '清单 ' + (index+1) + ' / ' + sheets.length;
+    const badgeW = Math.min(bodyWidth*.45,font.widthOfTextAtSize(label,9)+20);
+    page.drawRectangle({x:W-m-badgeW,y:H-54,width:badgeW,height:20,color:badge?.color ? hexColor(badge.color) : blue});
+    write(label,W-m-badgeW+10,H-47,badgeW-20,9,rgb(1,1,1));
+    write(title,m,H-49,bodyWidth-badgeW-14,16);
+    write('共 ' + rows.length + ' 条 · ' + generated,m,H-68,bodyWidth,9,gray);
+    write(subtotal,m,H-83,bodyWidth,8,gray);
+    page.drawRectangle({x:m,y:H-116,width:bodyWidth,height:22,color:hexColor('#eaf0fe')});
+    const x = m+5, contentX = x+97, xyX = W-m-76;
+    const notesOnly = !!entries[0]?.note;
+    if (notesOnly) write('建议动作',x,H-108,bodyWidth-10,9,blue);
+    else {
+      write('页',x,H-108,30,9,blue);
+      write('类型',x+36,H-108,55,9,blue);
+      write('内容',contentX,H-108,textWidth,9,blue);
+      write('坐标',xyX,H-108,70,9,blue);
+    }
+    let y = H-132;
+    for (const {row,note,lines,continued} of entries) {
+      const top = y+11, bottom = top-lines.length*lineHeight;
+      if (row) {
+        const color = rowColors?.[row.type] ? hexColor(rowColors[row.type]) : dark;
+        write(row.page,x,y,30,9,links ? blue : dark);
+        write(row.type + (continued ? '（续）' : ''),x+36,y,55,9,color);
+        write(row.xy,xyX,y,70,8,gray);
+        for (const [i,line] of lines.entries()) write(line,contentX,y-i*lineHeight,textWidth,9,color);
+        link(+row.page-1,m,bottom,95,top-bottom);
+      } else {
+        write(continued ? '续' : '建议',x,y,45,9,blue);
+        for (const [i,line] of lines.entries()) write(line,x+48,y-i*lineHeight,bodyWidth-62,9,note.color ? hexColor(note.color) : gray);
+        link(note.page,m,bottom,bodyWidth,top-bottom);
+      }
+      page.drawLine({start:{x:m,y:bottom},end:{x:W-m,y:bottom},thickness:.45,color:hexColor('#dce3ef')});
+      y -= lines.length*lineHeight;
+    }
+    if (annotations.size()) page.node.set(PDFName.of('Annots'),annotations);
+    write(footer || (links ? '点击页码返回对应正文页' : ''),m,19,bodyWidth-116,8,gray);
+    write('第 ' + (originalCount+index+1) + ' 页 / 共 ' + total + ' 页',W-m-106,19,106,8,gray);
+  }
+}
+
 /* 把每页缩略图排成网格，作为附录页接到文档末尾 */
 export async function appendThumbIndex(bytes, imgs, { cols = 4, rows = 5, labels = true, title = '页面总览', sub = '', marks = null, footer = '', footerTotal = 0, password = '', linkTo = null, linkText = '回报告' } = {}) {
   const doc = await loadDoc(bytes, password);
