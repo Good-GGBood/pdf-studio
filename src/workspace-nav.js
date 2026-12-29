@@ -13,7 +13,7 @@ export function initWorkspaceNavigation() {
   const groups = {
     home: [ ['文件',['btn-open','btn-new','btn-append']], ['内容编辑',['tool:select','tool:text','tool:retext','tool:whiteout']], ['批注',['tool:pen','tool:highlight','tool:rect','tool:arrow']], ['样式','live-style'], ['更多',['settings:全部工具与设置']] ],
     insert: [ ['图片',['btn-insert-img','btn-img2pdf','btn-svg']], ['签名与印章',['btn-sign','btn-stamp']], ['页面内容',['btn-insert2','btn-hf','btn-imgpage']], ['水印与页码',['btn-imgwm','settings:文字水印与页码']], ['附件',['btn-attach','btn-attach-get']] ],
-    page: [ ['页面操作',['btn-rot-l','btn-rot-r','btn-copypage','btn-del-page']], ['版面调整',['btn-crop','btn-resize','btn-nup','btn-booklet']], ['扫描整理',['btn-scan','btn-clean','btn-deskew']], ['拆分与提取',['settings:拆分与提取','btn-reverse','btn-autooutline']], ['更多',['settings:页面详细设置']] ],
+    page: [ ['页面操作',['btn-organize','btn-rot-l','btn-rot-r','btn-copypage','btn-del-page']], ['版面调整',['btn-crop','btn-resize','btn-nup','btn-booklet']], ['扫描整理',['btn-scan','btn-clean','btn-deskew']], ['拆分与提取',['settings:拆分与提取','btn-split-bm','btn-reverse','btn-autooutline']], ['更多',['settings:页面详细设置']] ],
     form: [ ['填写表单',['settings:填写表单','btn-form-next','btn-form-clear']], ['制作表单',['btn-field','settings:字段类型与选项']], ['表单数据',['btn-form-load','btn-form-csv']] ],
     tools: [ ['文字识别',['btn-ocr','btn-ocrpdf','btn-ocrall']], ['文档优化',['btn-compress','btn-shrink','btn-compare']], ['提取与转换',['btn-2img','btn-longimg','btn-txt','btn-copytext']], ['阅读与属性',['btn-tts','btn-night','btn-meta']], ['更多',['settings:工具详细设置']] ],
     protect: [ ['文档密码',['btn-encrypt','btn-decrypt']], ['内容脱敏',['btn-maskword','btn-redact']], ['文档检查',['btn-audit']], ['查找与替换',['settings:查找与替换']] ],
@@ -136,7 +136,7 @@ export function initWorkspaceNavigation() {
     const update=()=>{button.disabled=source.disabled || (source.id.startsWith('btn-form-') && source.hidden);if(button.dataset.command.startsWith('tool:')){const active=source.classList.contains('active');button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}};
     new MutationObserver(update).observe(source,{attributes:true,attributeFilter:['class','disabled','hidden']});update();
     button.addEventListener('click', event => {
-      if (source.id === 'btn-ocr' || source.id === 'btn-form-next' || source.id === 'btn-form-clear') {
+      if (source.id === 'btn-ocr' || source.id === 'btn-audit' || source.id === 'btn-form-next' || source.id === 'btn-form-clear') {
         // These actions need the drawer to display their result or take focus.
         event.stopPropagation();
         openSettings(button, source);

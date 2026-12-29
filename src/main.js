@@ -3,6 +3,10 @@ import './style.css';
 import './navigation.css';
 import './reader.css';
 import './studio.css';
+import './page-manager.css';
+import { openPageManager } from './page-manager.js';
+import { movePages, dropPosition, reversePages, turnPages, duplicatePages, materializeOrder,
+  pageMapping, remapBookmarks, remapLinks, bookmarkSections, isOriginalLayout } from './page-order.js';
 import { initLibrary, formatTime as fmtRecentTime, formatSize } from './library.js';
 import { initDesk } from './desk.js';
 import { fieldValue, fieldFilled, clearedForm, importFormCsv } from './form-data.js';
@@ -64,6 +68,21 @@ let reader = null;
 let pageSeq = 0;
 let busy = false;
 let documentRevision = 0;
+let arranging = false;
+const annotationHistory = new Map();
+function bindAnnotationHistory(spec) {
+  let history = annotationHistory.get(spec.id);
+  if (!history) {
+    history = {undo:[],redo:[]};
+  }
+  // Only keep undo stacks for a bounded set of recently visited pages.
+  annotationHistory.delete(spec.id);
+  annotationHistory.set(spec.id,history);
+  if (annotationHistory.size > 32) annotationHistory.delete(annotationHistory.keys().next().value);
+  anno._undo = history.undo;
+  anno._redo = history.redo;
+  anno.pageId = spec.id;
+}
 let pendingPage = null;   // 渲染中又点了别的页，渲染完接着去那一页
 
 /* ================= 启动 ================= */
@@ -139,13 +158,15 @@ async function flushDraft() {
   return false;
 }
 async function writeDraft() {
-  if (opening || saveBusy || busy || anno.busy || !S.docs.size) return false;
+  if (opening || arranging || saveBusy || busy || anno.busy || !S.docs.size) return false;
   saveBusy = true;
   try {
     saveCurrent();
     const ids = [...S.docs.keys()];
     const marks = [...diffMarks.entries()].map(([i, k]) => [i, k, diffWhy.get(i) || '']);
     const meta = buildDraftMeta(S, currentName(), marks);
+    meta.pageLabels = pageLabels;
+    meta.noPageNumber = [...pnNoPageSet];
     const docs = ids.map((id) => {
       const d = S.docs.get(id);
       return { id, name: d.name, bytes: d.bytes, password: d.password };
@@ -198,6 +219,8 @@ async function restoreDraft({ meta, docs }) {
   resetDocMeta(plan.name);
   S.pages = plan.pages;
   S.bookmarks = plan.bookmarks;
+  pageLabels = meta.pageLabels || [];
+  pnNoPageSet = new Set(meta.noPageNumber || []);
   S.forms = forms;
   S.formDocId = plan.formDocId;
   S.zoom = plan.zoom;
@@ -316,12 +339,23 @@ function releasePdfCache() {
   pageHist.length = 0;
   histAt = -1;
   syncHistBtns();
+  pageLabels = [];
+  pageLabelTxt = [];
+  $('#outline-list').replaceChildren();
+  $('#annots-list').replaceChildren();
+  $('#btn-thumbs').click();
+  annotationHistory.clear();
+  anno._undo = [];
+  anno._redo = [];
+  anno.pageId = null;
+  S.thumbAnchor = null;
   S.forms.clear();
   S.formDocId = null;
   $('#form-source-label').hidden = true;
   $('#form-source').replaceChildren();
   renderFormFields([]);
   $('#form-filter').value = '';
+  $('#audit-out').replaceChildren();
   $('#ocr-out').textContent = '识别结果会显示在这里';
   S.text = [];
   $('#text-layer').replaceChildren();
@@ -355,7 +389,7 @@ async function getPdf(docId) {
 }
 
 async function openFiles(files, append = false, remember = true) {
-  if (opening || !$('#dialog').hidden) {
+  if (opening || arranging || $('#page-manager').open || !$('#dialog').hidden) {
     toast('请先完成当前打开操作。','warn');
     return false;
   }
@@ -420,6 +454,10 @@ async function importFiles(files, append, remember) {
     const rec = firstId && S.docs.get(firstId);
     if (rec) {
       try {
+        if (S.docs.size === 1) {
+          const labels = await (await getPdf(firstId)).getPageLabels().catch(() => null);
+          if (labels?.length) await loadPageLabels(rec.bytes);
+        }
         const raw = await T.getMeta(rec.bytes);
         srcMeta = { created: raw.created || '', modified: raw.modified || '' };
       } catch { /* 加密或坏文件就留空 */ }
@@ -517,7 +555,7 @@ function computeScale(baseWidth, baseHeight = S.base?.height || baseWidth) {
 function saveCurrent() {
   if (!S.pages.length || !S.anno || !S.anno.canvas) return;
   const spec = S.pages[S.cur];
-  if (!spec) return;
+  if (!spec || spec.id !== S.anno.pageId) return;
   spec.model = S.anno.serialize();
 }
 
@@ -579,8 +617,8 @@ async function showPage(i, opts = {}) {
     wrap.hidden = false;
 
     anno.setViewport(base.width, base.height, scale);
+    bindAnnotationHistory(spec);
     anno.load(spec.model || []);
-    anno.pageId = spec.id;
     await buildTextLayer(page, base, scale);
     if (revision !== documentRevision) return;
     updatePageSize(base.width, base.height, rot);
@@ -1809,6 +1847,7 @@ function requestThumb(el,force=false){
       paper.dataset.state='loading';paper.querySelector('.thumb-status').textContent='预览加载中…';
       const doc=await getPdf(spec.docId),page=await doc.getPage(spec.index+1),rot=normRot(page.rotate+spec.extraRot);
       const base=page.getViewport({scale:1,rotation:rot});paper.style.aspectRatio=base.width+'/'+base.height;
+      updateThumbTitle(el,i,base);
       let canvas;
       for(let attempt=0;attempt<2;attempt++){
         try{canvas=await V.renderThumb(page,thumbW,rot);break;}catch(error){if(attempt)throw error;await new Promise(r=>setTimeout(r,150));}
@@ -1854,6 +1893,8 @@ async function renderThumbs() {
   thumbGeneration++;thumbQueue.length=0;
   box.innerHTML = '';
   S.thumbSel.clear();
+  S.thumbAnchor = null;
+  paintThumbSel();
   if (!S.pages.length) {
     box.innerHTML = '<p class="hint pad">还没有打开文件</p>';
     return;
@@ -1866,10 +1907,26 @@ async function renderThumbs() {
     el.draggable = true;
     el.title = '单击打开；Ctrl+单击多选；Shift+单击连选；拖动多选可整组移动';
     el.innerHTML = `<div class="thumb-paper" role="img" aria-label="第 ${i+1} 页预览" data-state="waiting"><span class="thumb-status">预览加载中…</span></div><span class="no">${i + 1}</span><span class="tbadges"></span>`;
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'pick-page';
+    pick.setAttribute('aria-label', '选择第 ' + (i+1) + ' 页');
+    pick.setAttribute('aria-pressed','false');
+    pick.textContent = '✓';
+    pick.title = '选择本页，可继续多选';
+    el.append(pick);
+    el.tabIndex = 0;
+    el.setAttribute('aria-label', '打开第 ' + (i+1) + ' 页');
+    el.addEventListener('keydown', event => {
+      if (event.target !== el || !['Enter',' '].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === ' ') pick.click(); else el.click();
+    });
     box.appendChild(el);
     el.addEventListener('click', (e) => {
       if(el.dataset.failed)requestThumb(el,true);
-      if (e.ctrlKey || e.metaKey) {
+      if (e.ctrlKey || e.metaKey || (e.target === pick && !e.shiftKey)) {
         S.thumbSel.has(i) ? S.thumbSel.delete(i) : S.thumbSel.add(i);
         S.thumbAnchor = i;
         paintThumbSel();
@@ -1884,6 +1941,7 @@ async function renderThumbs() {
       }
       S.thumbSel.clear();
       S.thumbAnchor = i;
+      paintThumbSel();
       showPage(i);
     });
     el.addEventListener('contextmenu', (e) => {
@@ -1905,7 +1963,7 @@ async function renderThumbs() {
     });
     el.addEventListener('dragend', () => { el.classList.remove('drag'); clearDropMarks(); });
     el.addEventListener('dragover', (e) => {
-      if (hasFiles(e)) return;
+      if (hasFiles(e) || thumbDragFrom < 0) return;
       e.preventDefault();
       const r = el.getBoundingClientRect();
       const after = e.clientY > r.top + r.height / 2;
@@ -1916,55 +1974,34 @@ async function renderThumbs() {
     el.addEventListener('drop', async (e) => {
       if (hasFiles(e)) return;
       e.preventDefault();
+      const from = thumbDragFrom;
       clearDropMarks();
-      const raw=e.dataTransfer.getData('text/plain');
-      if(!/^\d+$/.test(raw))return;
-      const from = +raw;
-      if (Number.isNaN(from)) return;
-      const sel = S.thumbSel.has(from) ? [...S.thumbSel].sort((a, b) => a - b) : [from];
-      if (sel.includes(i) && sel.length === 1) return;
-      if (sel.includes(i)) { S.thumbSel.clear(); paintThumbSel(); return; }
-      saveCurrent();
-      const moved = sel.map((k) => S.pages[k]);
-      const before = S.pages.slice(0, i).filter((_, k) => !sel.includes(k)).length;
-      S.pages = S.pages.filter((_, k) => !sel.includes(k));
-      S.pages.splice(before, 0, ...moved);
-      S.thumbSel.clear();
-      await renderThumbs();
-      await showPage(before, { noSave: true });
-      toast(`已移动 ${moved.length} 页`, 'ok');
+      if (from < 0 || from >= S.pages.length || !el.isConnected) return;
+      const picked = pageIds(S.thumbSel.has(from) ? S.thumbSel : [from]);
+      if (picked.has(spec.id)) return;
+      const rect = el.getBoundingClientRect();
+      const gap = dropPosition(S.pages,picked,i,e.clientY > rect.top + rect.height/2);
+      const next = movePages(S.pages,picked,gap);
+      if (next.every((page,k) => S.pages[k] === page)) return;
+      await changePageOrder(next, '已移动 ' + picked.size + ' 页', next[gap].id);
     });
     thumbObs.observe(el);
   }
   requestAnimationFrame(drawVisibleThumbs);
   markActiveThumb();
   refreshBadges();
-  fillThumbTitles();
   if (scrollCtl) await buildScroll();
   scheduleLowScan();
   scheduleSizeMarks();
 }
 
-// 缩略图 title 补页面尺寸与书签（异步、不挡渲染）
-async function fillThumbTitles() {
-  const els = $$('#thumb-list .thumb');
-  for (let i = 0; i < S.pages.length; i++) {
-    const el = els[i];
-    if (!el) continue;
-    try {
-      const spec = S.pages[i];
-      const doc = await getPdf(spec.docId);
-      const page = await doc.getPage(spec.index + 1);
-      const vp = page.getViewport({ scale: 1, rotation: normRot(page.rotate + (spec.extraRot || 0)) });
-      const wmm = Math.round((vp.width * 25.4) / 72);
-      const hmm = Math.round((vp.height * 25.4) / 72);
-      if(el.isConnected)el.querySelector('.thumb-paper').style.aspectRatio=vp.width+'/'+vp.height;
-      const bm = S.bookmarks.find((b) => b.page === i);
-      el.title = `第 ${i + 1} 页 · ${wmm}\u00d7${hmm} mm\uff08${Math.round(vp.width)}\u00d7${Math.round(vp.height)} pt\uff09`
-        + (bm ? `\n\u4e66\u7b7e\uff1a${bm.title}` : '')
-        + '\n\u5355\u51fb\u6253\u5f00\uff1bCtrl+\u5355\u51fb\u591a\u9009\uff1bShift+\u5355\u51fb\u8fde\u9009\uff1b\u62d6\u52a8\u591a\u9009\u53ef\u6574\u7ec4\u79fb\u52a8';
-    } catch { /* 忽略 */ }
-  }
+// The visible thumbnail job already knows its viewport; avoid loading every
+// PDF.js page a second time just to generate hover text.
+function updateThumbTitle(el,i,viewport) {
+  const mm = n => Math.round(n*25.4/72);
+  const bookmark = S.bookmarks.find(b => b.page === i);
+  el.title = '第 ' + (i+1) + ' 页 · ' + mm(viewport.width) + ' × ' + mm(viewport.height) + ' mm' +
+    (bookmark ? '\n书签：' + bookmark.title : '') + '\n点击打开，勾选多页或按 Shift 连选；拖动排序';
 }
 
 let scrollBuildSeq = 0;
@@ -2042,15 +2079,20 @@ function exitScroll(redraw = true) {
 
 function markActiveThumb() {
   $$('#thumb-list .thumb').forEach((el) => {
-    el.classList.toggle('active', +el.dataset.i === S.cur);
+    const active = +el.dataset.i === S.cur;
+    el.classList.toggle('active', active);
+    if (active) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
   });
 }
 
 function paintThumbSel() {
   $$('#thumb-list .thumb').forEach((el) => {
-    el.classList.toggle('sel', S.thumbSel.has(+el.dataset.i));
+    const selected = S.thumbSel.has(+el.dataset.i);
+    el.classList.toggle('sel', selected);
+    el.querySelector('.pick-page')?.setAttribute('aria-pressed',String(selected));
   });
   const n = S.thumbSel.size;
+  $('#side-organize span').textContent = n ? '整理选中页 (' + n + ')' : '整理页面';
   const sc = $('#sel-count');
   if (sc && !sc.dataset.wired) {
     sc.dataset.wired = '1';
@@ -2173,7 +2215,7 @@ document.addEventListener('keydown', (e) => {
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && S.thumbSel.size > 1 && !anno.canvas.getActiveObjects().length) {
     e.preventDefault();
-    deletePages([...S.thumbSel]).then(() => { S.thumbSel.clear(); paintThumbSel(); });
+    void deletePages([...S.thumbSel]);
     return;
   }
   if (e.key === 'Delete' || e.key === 'Backspace') { if (anno.deleteSelected()) { updateChrome(); e.preventDefault(); } return; }
@@ -2187,6 +2229,9 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.body.classList.contains('focus-mode')) { setFocus(false); showPage(S.cur, { noSave: true }); return; }
   if (e.key === 'Escape' && !$('#thumb-menu').hidden) { hideThumbMenu(); return; }
   if (e.key === 'Escape' && !$('#help-mask').hidden) { toggleHelp(false); return; }
+  if (e.key === 'Escape' && S.thumbSel.size) {
+    S.thumbSel.clear(); S.thumbAnchor = null; paintThumbSel(); return;
+  }
   if (e.key === 'Escape') { anno.canvas.discardActiveObject(); anno.canvas.renderAll(); return; }
   if (!e.ctrlKey && !e.metaKey && !e.altKey && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) {
     const step = e.shiftKey ? 10 : 1;
@@ -2346,6 +2391,7 @@ $('#img-input').addEventListener('change',async(event)=>{
   await insertImageFiles(files,pending?.page===S.pages[S.cur]?.id?pending.point:undefined);
 });
 document.addEventListener('paste',event=>{
+  if ($('#page-manager').open) return;
   if(event.target.closest?.('input,textarea,[contenteditable="true"]'))return;
   const files=Array.from(event.clipboardData?.files||[]).filter(isInsertImage);if(!files.length)return;
   event.preventDefault();
@@ -2375,6 +2421,7 @@ const hasFiles = (e) => {
 window.addEventListener('dragenter', (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
+  if ($('#page-manager').open) return;
   dragDepth++;
   dropMask.hidden = false;
 });
@@ -2389,6 +2436,7 @@ window.addEventListener('drop', async (e) => {
   e.preventDefault();
   dragDepth = 0;
   dropMask.hidden = true;
+  if ($('#page-manager').open) return;
   try {
     const {pdf,images}=droppedFiles(e.dataTransfer.files);
     if(pdf.length)await openFiles(pdf,false);
@@ -2511,8 +2559,8 @@ $('#zoom-label').addEventListener('click', async () => {
   if (!(p > 0)) return toast('请输入数字', 'err');
   reader.setPercent(p);
 });
-$('#btn-insert').addEventListener('click', insertBlank);
-$('#btn-insert2').addEventListener('click', insertBlank);
+$('#btn-insert').addEventListener('click', () => insertBlank());
+$('#btn-insert2').addEventListener('click', () => insertBlank());
 
 /* 把一份新文档的全部页插到 at 位置，返回插入的第一页下标 */
 async function addDocPages(bytes, name, at) {
@@ -2525,7 +2573,10 @@ async function addDocPages(bytes, name, at) {
   for (let k = 0; k < n; k++) {
     S.pages.splice(at + k, 0, { id: `p${++pageSeq}`, docId: id, index: k, extraRot: 0, model: [] });
   }
-  S.bookmarks.forEach((b) => { if (b.page >= at) b.page += n; });
+  const mapping = new Map(S.pages.flatMap((p,i) => i >= at && i < at+n ? [] : [[i < at ? i : i-n,i]]));
+  for (const page of S.pages) if (page.docId !== id) page.model = remapLinks(page.model || [],mapping);
+  remapPageData(mapping);
+  markDirty();
   // 新文档自带的目录也一起带进来（合并合同 / 附件时目录不会丢）
   try {
     const ol = await pdf.getOutline();
@@ -2552,85 +2603,172 @@ async function addDocPages(bytes, name, at) {
 }
 
 async function insertBlank(idx = S.cur) {
+  if (busy || arranging || opening) return toast('页面加载中，请稍后插入。');
+  const revision = documentRevision;
   if (!S.pages.length) return toast('先新建或打开一个文档');
   if (idx < 0 || idx >= S.pages.length) idx = S.cur;
   saveCurrent();
   const spec = S.pages[idx];
   const doc = await getPdf(spec.docId);
   const page = await doc.getPage(spec.index + 1);
-  const v0 = page.getViewport({ scale: 1, rotation: 0 });
+  const v0 = page.getViewport({ scale: 1, rotation: normRot(page.rotate + spec.extraRot) });
   const nd = await PDFDocument.create();
   nd.addPage([v0.width, v0.height]);
   const bytes = await nd.save();
-  const at = await addDocPages(bytes, 'blank.pdf', idx + 1);
+  if (revision !== documentRevision || spec !== S.pages[idx]) return;
+  const at = await addDocPages(bytes, '空白页.pdf', idx + 1);
   await renderThumbs();
   await showPage(at, { noSave: true });
   return at;
 }
 
 /* ================= 页面操作 ================= */
-$('#btn-rot-l').addEventListener('click', () => rotatePage(-90));
-$('#btn-rot-r').addEventListener('click', () => rotatePage(90));
-
-/* 所有页统一右旋：每页模型按自己的未旋转尺寸单独变换 */
-$('#btn-rot-all').addEventListener('click', async () => {
-  if (!S.pages.length) return;
-  if (!(await confirmDialog('全部右旋', '确定让所有页统一向右旋转 90°？标注会随页面一起旋转。'))) return;
-  saveCurrent();
-  for (const spec of S.pages) {
-    const doc = await getPdf(spec.docId);
-    const page = await doc.getPage(spec.index + 1);
-    const vp = page.getViewport({ scale: 1, rotation: normRot(page.rotate + spec.extraRot) });
-    spec.model = rotateModel(spec.model || [], 90, vp.width, vp.height);
-    spec.extraRot = normRot(spec.extraRot + 90);
+// All page actions use the same mapping, regardless of toolbar, menu or drag.
+function pageIds(indexes) {
+  return new Set([...indexes].map(i => S.pages[i]?.id).filter(Boolean));
+}
+function remapPageData(map) {
+  S.bookmarks = remapBookmarks(S.bookmarks,map);
+  pageLabels = pageLabels.filter(item => item.from < S.pages.length);
+  for (const store of [diffMarks,diffWhy]) {
+    const previous = [...store];
+    store.clear();
+    for (const [i,value] of previous) if (map.has(i)) store.set(map.get(i),value);
   }
-  await renderThumbs();
-  await showPage(S.cur, { noSave: true });
-  toast('全部页面已向右旋转 90°', 'ok');
+  pnNoPageSet = new Set([...pnNoPageSet].filter(i => map.has(i)).map(i => map.get(i)));
+  diffPrev = null;
+  saveDiffMarks();
+  $('#audit-out').replaceChildren();
+  const past = pageHist.slice(0,histAt+1).filter(i => map.has(i)).map(i => map.get(i));
+  const future = pageHist.slice(histAt+1).filter(i => map.has(i)).map(i => map.get(i));
+  pageHist.splice(0,pageHist.length,...past,...future);
+  histAt = past.length - 1;
+  syncHistBtns();
+  lowPageSet.clear(); dpiPageCache.clear(); sizeMarkCache.clear();
+  resetDocumentSearch();
+  // A page's undo snapshots use pre-rotation coordinates and absolute link targets.
+  const ids = pageIds(S.pages.keys());
+  for (const [id,history] of annotationHistory) {
+    if (!ids.has(id) || [...history.undo,...history.redo].some(s => s.includes('"type":"link"'))) annotationHistory.delete(id);
+  }
+}
+
+const newPageId = () => 'p' + ++pageSeq;
+async function preparePageOrder(plan) {
+  const byId = new Map(S.pages.map(p => [p.id,p]));
+  const input = plan.map(p => {
+    const original = byId.get(p.copyOf || p.id);
+    if (!original) throw new Error('页序已变化，请重新打开整理页面。');
+    return {...p,model:original.model};
+  });
+  return materializeOrder(S.pages,input,{
+    rotate:rotateModel,
+    async geometry(p) {
+      const page = await (await getPdf(p.docId)).getPage(p.index+1);
+      return page.getViewport({scale:1, rotation:normRot(page.rotate+p.extraRot)});
+    }
+  });
+}
+
+async function commitPageOrder(plan, focusId) {
+  if (arranging || opening || $('#btn-export').disabled) throw new Error('正在处理文档，请稍后重试。');
+  const revision = documentRevision;
+  arranging = true;
+  try {
+    await waitForPageRender(revision);
+    saveCurrent();
+    const {pages,map} = await preparePageOrder(plan);
+    if (revision !== documentRevision) throw new Error('文档已切换，整理已取消。');
+    const current = S.cur;
+    const target = pages.findIndex(p => p.id === focusId);
+    documentRevision++;
+    S.pages = pages;
+    S.cur = target >= 0 ? target : map.get(current) ?? Math.min(current,pages.length-1);
+    for (const p of plan) if (p.turn) annotationHistory.delete(p.id);
+    remapPageData(map);
+    anno.pageId = null;
+    await renderThumbs();
+    await showPage(S.cur,{noSave:true});
+    await waitForPageRender(documentRevision);
+    refreshBadges();
+    if (!$('#outline-list').hidden) await renderOutline();
+    if (!$('#annots-list').hidden) renderAnnots();
+    const active = $('#thumb-list .thumb.active');
+    if (active && !$('#thumb-list').hidden) active.scrollIntoView({block:'nearest'});
+    markDirty();
+  } finally { arranging = false; }
+}
+
+async function changePageOrder(plan, message, focusId) {
+  try {
+    await commitPageOrder(plan,focusId);
+    toast(message,'ok');
+  } catch (error) { fail(error,'整理页面失败'); }
+}
+
+async function openOrganizer() {
+  if (!needDoc() || opening || arranging || $('#page-manager').open) return;
+  const revision = documentRevision;
+  try {
+    await waitForPageRender(revision);
+    saveCurrent();
+    const original = S.pages;
+    const assertCurrent = () => {
+      if (revision !== documentRevision || original !== S.pages) throw new Error('文档已变化，请关闭后重新整理。');
+    };
+    openPageManager({
+      pages:original, current:S.cur, selected:pageIds(S.thumbSel), name:$('#doc-name').textContent,
+      findBlanks: (pages,signal,onProgress) => detectBlankPages(+$('#blank-thr').value || 0.005,pages,signal,onProgress),
+      source:id => S.docs.get(id).name, nextId:newPageId,
+      async preview(spec) {
+        assertCurrent();
+        const pdf = await getPdf(spec.docId);
+        const page = await pdf.getPage(spec.index+1);
+        const rotation = normRot(page.rotate+spec.extraRot);
+        const base = page.getViewport({scale:1,rotation});
+        const turn = spec.turn || 0;
+        const angle = normRot(rotation+turn);
+        const view = page.getViewport({scale:1,rotation:angle});
+        const canvas = await V.renderThumb(page,Math.min(184,238*view.width/view.height),angle);
+        if (spec.model?.length) {
+          const model = rotateModel(spec.model,turn,base.width,base.height);
+          await anno.paintPreview(canvas,model,view.width,view.height);
+        }
+        return canvas;
+      },
+      async apply(plan) {
+        assertCurrent();
+        await commitPageOrder(plan);
+        toast('已更新页序，共 ' + S.pages.length + ' 页。','ok');
+      },
+      async download(plan) {
+        assertCurrent();
+        const {pages,map} = await preparePageOrder(plan);
+        const bytes = await bakePdf({subset:pages, preparedMap:map, preserveEditable:true, watermark:false, pageno:false});
+        assertCurrent();
+        download(bytes,baseName(currentName(),'-选页-' + pages.length + '页.pdf'));
+      }
+    });
+  } catch (e) { fail(e,'无法打开页面整理'); }
+}
+$('#btn-organize').addEventListener('click',openOrganizer);
+$('#side-organize').addEventListener('click',openOrganizer);
+
+$('#btn-rot-l').addEventListener('click', () => rotatePagesAt([S.cur],-90));
+$('#btn-rot-r').addEventListener('click', () => rotatePagesAt([S.cur],90));
+$('#btn-rot-all').addEventListener('click', async () => {
+  if (!needDoc() || !await confirmDialog('全部右旋','确定让所有页向右旋转 90°？标注会随页面一起旋转。')) return;
+  await rotatePagesAt([...S.pages.keys()],90);
 });
 
-async function rotatePage(delta) {
-  if (!S.pages.length) return;
-  saveCurrent();
-  const spec = S.pages[S.cur];
-  const before = S.base;
-  spec.extraRot = normRot(spec.extraRot + delta);
-  spec.model = rotateModel(spec.model || [], delta, before.width, before.height);
-  await showPage(S.cur, { noSave: true });
-  await renderThumbs();
+// A copy shares immutable original PDF bytes but owns its annotation model.
+async function copyPagesAt(indexes, at) {
+  const selected = pageIds(indexes);
+  if (!selected.size) return;
+  const result = duplicatePages(S.pages,selected,at,newPageId);
+  return changePageOrder(result.pages, '已复制 ' + selected.size + ' 页', result.pages[at].id);
 }
-
-/* 复制当前页：正文保持可选中，标注模型完整带过去 */
-async function copyPageAt(idx) {
-  if (!S.pages.length) return -1;
-  saveCurrent();
-  const spec = S.pages[idx];
-  const old = S.docs.get(spec.docId);
-  const doc = await T.loadDoc(old.bytes, old.password);
-  const [copied] = await doc.copyPages(doc, [spec.index]);
-  doc.addPage(copied);
-  const bytes = await doc.save();
-  const id = `d${++docSeq}`;
-  S.docs.set(id, { bytes, name: `${baseName(old.name, '')}-P${spec.index + 1}-副本.pdf`, password: old.password });
-  S.pdfs.set(id, await V.openDocument(bytes, old.password));
-  const at = idx + 1;
-  S.pages.splice(at, 0, {
-    id: `p${++pageSeq}`, docId: id, index: doc.getPageCount() - 1,
-    extraRot: spec.extraRot, model: structuredClone(spec.model || [])
-  });
-  S.bookmarks.forEach((b) => { if (b.page > idx) b.page++; });
-  return at;
-}
-
-async function copyPage() {
-  if (!S.pages.length) return toast('先新建或打开一个文档');
-  const at = await copyPageAt(S.cur);
-  if (at < 0) return;
-  await renderThumbs();
-  await showPage(at, { noSave: true });
-  toast(`已复制第 ${at} 页并插入到其后`, 'ok');
-}
-$('#btn-copypage').addEventListener('click', copyPage);
+$('#btn-copypage').addEventListener('click', () => copyPagesAt([S.cur],S.cur+1));
 
 /* 把某一页抽出来变成一份新文档（编辑区切换过去） */
 async function pageToNewDoc(idx) {
@@ -2644,56 +2782,14 @@ async function pageToNewDoc(idx) {
   if (!ok) return;
   saveCurrent();
   try {
-    const bytes = await T.extractPagePdf(d.bytes, [spec.index]);
+    const bytes = await bakePdf({subset:[spec],preserveEditable:true,watermark:false,pageno:false});
     await setDocument(bytes, `${baseName(d.name, '')}-P${spec.index + 1}.pdf`);
     toast(`已把第 ${idx + 1} 页单独存成新文档`, 'ok');
   } catch (e) { fail(e, '单独存成新文档失败'); }
 }
 
-/* 把某一页复制到文档末尾 */
-async function copyPageToEnd(idx) {
-  const at = await copyPageAt(idx);
-  if (at < 0) return;
-  const [pg] = S.pages.splice(at, 1);
-  S.pages.push(pg);
-  await renderThumbs();
-  await showPage(S.pages.length - 1, { noSave: true });
-  toast(`已把第 ${idx + 1} 页复制到末尾（第 ${S.pages.length} 页）`, 'ok');
-}
-
-/* 把选中的页各复制一份，按原顺序追加到文档末尾（正文可选中、批注一起带过去） */
-async function duplicatePagesToEnd(idxs) {
-  const list = [...new Set(idxs)].sort((a, b) => a - b);
-  if (!list.length) return;
-  saveCurrent();
-  showBar(0, list.length);
-  const added = [];
-  try {
-    for (let n = 0; n < list.length; n++) {
-      const spec = S.pages[list[n]];
-      const old = spec && S.docs.get(spec.docId);
-      if (!old) continue;
-      const doc = await T.loadDoc(old.bytes, old.password);
-      const [copied] = await doc.copyPages(doc, [spec.index]);
-      doc.addPage(copied);
-      const bytes = await doc.save();
-      const id = `d${++docSeq}`;
-      S.docs.set(id, { bytes, name: `${baseName(old.name, '')}-P${spec.index + 1}-副本.pdf`, password: old.password });
-      S.pdfs.set(id, await V.openDocument(bytes, old.password));
-      added.push({
-        id: `p${++pageSeq}`, docId: id, index: doc.getPageCount() - 1,
-        extraRot: spec.extraRot, model: structuredClone(spec.model || [])
-      });
-      showBar(n + 1, list.length);
-      await new Promise((r) => setTimeout(r, 0));
-    }
-    if (!added.length) { toast('这些页没有可复制的源文档', 'err'); return; }
-    for (const pg of added) S.pages.push(pg);
-    await renderThumbs();
-    await showPage(S.pages.length - added.length, { noSave: true });
-    toast(`已把 ${added.length} 页复制到末尾（现共 ${S.pages.length} 页）`, 'ok');
-  } catch (e) { fail(e, '复制到末尾失败'); } finally { hideBar(); }
-}
+const copyPageToEnd = idx => copyPagesAt([idx],S.pages.length);
+const duplicatePagesToEnd = idxs => copyPagesAt(idxs,S.pages.length);
 
 /* 把某一页复制到指定页之后 */
 async function copyPageAfter(idx) {
@@ -2708,43 +2804,22 @@ async function copyPageAfter(idx) {
   const t = String(v).trim();
   let target = total;
   if (t) {
-    const n = parseInt(t, 10);
-    if (!Number.isFinite(n) || n < 1 || n > total) return toast(`请输入 1–${total} 之间的页号`, 'err');
+    const n = Number(t);
+    if (!Number.isInteger(n) || n < 1 || n > total) return toast('请输入 1–' + total + ' 之间的页号','err');
     target = n;
   }
-  const at = await copyPageAt(idx);
-  if (at < 0) return;
-  const [pg] = S.pages.splice(at, 1);
-  const pos = Math.min(target, S.pages.length);
-  S.pages.splice(pos, 0, pg);
-  await renderThumbs();
-  await showPage(S.pages.indexOf(pg), { noSave: true });
-  toast(`已把第 ${idx + 1} 页复制到第 ${pos} 页之后`, 'ok');
+  await copyPagesAt([idx],target);
 }
 
-/* 批量删除页面（缩略图右键菜单用） */
 async function deletePages(idxs) {
-  const list = [...new Set(idxs)].filter((i) => i >= 0 && i < S.pages.length).sort((a, b) => a - b);
-  if (!list.length) return;
-  if (S.pages.length - list.length < 1) return toast('至少保留一页', 'err');
-  const label = list.length === 1 ? `第 ${list[0] + 1} 页` : `第 ${list.map((i) => i + 1).join('、')} 页`;
-  if (!(await confirmDialog('删除页面', `确定删除${label}？此操作不可撤销。`))) return;
-  S.bookmarks = S.bookmarks
-    .filter((b) => !list.includes(b.page))
-    .map((b) => ({ ...b, page: b.page - list.filter((i) => i < b.page).length }))
-    .filter((b) => b.page >= 0 && b.page < S.pages.length - list.length);
-  for (let k = list.length - 1; k >= 0; k--) S.pages.splice(list[k], 1);
-  await renderThumbs();
-  await showPage(Math.min(list[0], S.pages.length - 1), { noSave: true });
+  const selected = pageIds(idxs);
+  if (!selected.size) return;
+  if (selected.size === S.pages.length) return toast('至少保留一页','err');
+  const label = rangeBrief([...idxs]);
+  if (!await confirmDialog('删除页面','确定删除第 ' + label + ' 页？如需先预览或撤销，请改用「整理页面」。')) return;
+  await changePageOrder(S.pages.filter(p => !selected.has(p.id)), '已删除 ' + selected.size + ' 页');
 }
-
-$('#btn-del-page').addEventListener('click', async () => {
-  if (S.pages.length <= 1) return toast('至少保留一页');
-  if (!(await confirmDialog('删除页面', `确定删除第 ${S.cur + 1} 页？此操作不可撤销。`))) return;
-  S.pages.splice(S.cur, 1);
-  await renderThumbs();
-  await showPage(Math.min(S.cur, S.pages.length - 1), { noSave: true });
-});
+$('#btn-del-page').addEventListener('click', () => deletePages([S.cur]));
 
 /* ================= 缩略图右键菜单 ================= */
 function hideThumbMenu() {
@@ -2956,13 +3031,8 @@ function showThumbMenu(x, y, idxs) {
   if (one) items.push({ text: `打开第 ${idxs[0] + 1} 页`, run: () => showPage(idxs[0]) });
   if (one) items.push({ text: '看这一页的批注', run: () => showAnnotsForPage(idxs[0]) });
   items.push({ group: '复制 / 插入' });
-  items.push({ text: one ? '复制这一页' : `复制第 ${idxs[0] + 1} 页`, run: async () => {
-    const at = await copyPageAt(idxs[0]);
-    if (at < 0) return;
-    await renderThumbs();
-    await showPage(at, { noSave: true });
-    toast(`已复制第 ${at} 页并插入到其后`, 'ok');
-  } });
+  items.push({ text:'在整理页面中打开', run:openOrganizer });
+  items.push({ text:one ? '复制这一页' : '复制选中页', run:() => copyPagesAt(idxs,idxs.at(-1)+1) });
   if (one) items.push({ text: '在末尾复制这一页', run: () => copyPageToEnd(idxs[0]) });
   if (idxs.length >= 1) items.push({ text: `把选中的 ${idxs.length} 页复制一份到末尾`, run: () => duplicatePagesToEnd(idxs) });
     if (idxs.length > 1) items.push({ text: `把选中的 ${idxs.length} 页追加到另一份 PDF…`, run: () => sendPagesToPdf(idxs) });
@@ -3424,10 +3494,11 @@ $('#btn-extractimg').addEventListener('click', async () => {
   if (!needDoc()) return;
   const label = $('#btn-extractimg span');
   const oldText = label.textContent;
+  let pdf;
   label.textContent = '提取中…';
   $('#btn-extractimg').disabled = true;
   try {
-    const pdf = await V.openDocument(rawBytes() || (await bakePdf({ annot: false, watermark: false, pageno: false })));
+    pdf = await V.openDocument(rawBytes() || (await bakePdf({ annot: false, watermark: false, pageno: false })));
     const JSZip = await loadZip();
     const zip = new JSZip();
     const mime = ($('#img-fmt') && $('#img-fmt').value) || 'image/png';
@@ -3454,6 +3525,7 @@ $('#btn-extractimg').addEventListener('click', async () => {
     download(blob, `${baseName(currentName(), '')}-图片.zip`);
     toast(`已抽出 ${n} 张图片`, 'ok');
   } catch (e) { fail(e, '提取图片失败'); } finally {
+    if (pdf) await V.disposeDocument(pdf);
     label.textContent = oldText;
     $('#btn-extractimg').disabled = false;
   }
@@ -3512,10 +3584,11 @@ function gutterGapPt() {
 }
 const GUTTER_SIDE_NOW = () => document.querySelector('#gutter-side')?.value || 'left';
 
-async function bakePdf({ subset = null, annot = true, watermark = true, pageno = true, onProgress = null, preserveEditable = false } = {}) {
+async function bakePdf({ subset = null, preparedMap = null, annot = true, watermark = true, pageno = true, onProgress = null, preserveEditable = false } = {}) {
   if (busy || pendingPage) throw new Error('页面仍在加载，请稍后再导出。');
   saveCurrent();
   const list = subset || S.pages;
+  const destinations = preparedMap || pageMapping(S.pages,list);
   const dpi = +$('#opt-dpi').value || 3;
   const withAnnot = annot ? (preserveEditable || $('#opt-annots').checked) : false;
   const pages = [];
@@ -3524,7 +3597,9 @@ async function bakePdf({ subset = null, annot = true, watermark = true, pageno =
     const page = await doc.getPage(spec.index + 1);
     const rot = normRot(page.rotate + spec.extraRot);
     const base = page.getViewport({ scale: 1, rotation: rot });
-    const model = withAnnot ? (spec.model || []) : [];
+    const model = withAnnot
+      ? subset && !preparedMap ? remapLinks(spec.model || [],destinations) : spec.model || []
+      : [];
     const hasInk = model.some((m) => m.type === 'pen' || m.type === 'highlight' || m.type === 'line' || m.type === 'arrow');
     pages.push({
       docId: spec.docId,
@@ -3597,7 +3672,7 @@ async function bakePdf({ subset = null, annot = true, watermark = true, pageno =
         gutterSide: GUTTER_SIDE_NOW()
       }
       : null,
-    bates: $('#opt-bates')?.checked
+    bates: pageno && $('#opt-bates')?.checked
       ? {
         enabled: true,
         prefix: $('#bates-prefix').value || '',
@@ -3620,8 +3695,8 @@ async function bakePdf({ subset = null, annot = true, watermark = true, pageno =
       const picked = parseRange($('#bates-range')?.value || '', list.length);
       return picked.length === list.length ? null : picked;
     })(),
-    cropMarks: $('#opt-cropmark')?.checked ? { offsetMm: 3, lenMm: 5 } : null,
-    imageWatermark: S.imgWm
+    cropMarks: !preparedMap && (watermark || pageno) && $('#opt-cropmark')?.checked ? { offsetMm: 3, lenMm: 5 } : null,
+    imageWatermark: watermark && S.imgWm
       ? {
         bytes: S.imgWm.bytes,
         mime: S.imgWm.mime,
@@ -3640,15 +3715,12 @@ async function bakePdf({ subset = null, annot = true, watermark = true, pageno =
       return picked.length === list.length ? null : picked;
     })(),
     meta: docMetaOut(),
-    bookmarks: S.bookmarks
-      .map((b) => ({ title: b.title, page: list.indexOf(S.pages[b.page]), depth: b.depth || 0 }))
-      .filter((b) => b.page >= 0)
+    bookmarks: remapBookmarks(S.bookmarks,destinations)
   };
   let built = await buildPdf({ sources, pages, opts: { ...opts, onProgress } });
-  built = await T.copyAttachments(built, [...sources.values()]);
-  // 页标签跟着走：内部重烘焙（加附件、旋转…）也会重建文档
-  if (pageLabels.length) {
-    try { built = await T.setPageLabels(built, pageLabels); } catch { /* 页数对不上就放弃 */ }
+  if (!subset) built = await T.copyAttachments(built, [...sources.values()]);
+  if (!subset && pageLabels.length) {
+    try { built = await T.setPageLabels(built, pageLabels); } catch { /* incompatible source labels */ }
   }
   return built;
 }
@@ -3790,7 +3862,7 @@ async function doExport(subset) {
       }
     }
     // 瘦身/装订边/清单页都会重建文档，页标签最后统一补一次
-    if (pageLabels.length) {
+    if (!subset && pageLabels.length) {
       try { out = await T.setPageLabels(out, pageLabels); } catch { /* 页数对不上就放弃，不拦导出 */ }
     }
     const suffix = subset ? `-p${list.length}` : '';
@@ -5932,6 +6004,7 @@ async function setDocument(bytes, name) {
   diffWhy.clear();
   pnNoPageSet.clear();
   S.title = name;
+  S.bookmarks = await outlinePages(pdf,0);
   $('#doc-name').textContent = name;
   document.title = `${name} · PDF Studio`;
   $('#empty-hint').hidden = true;
@@ -7563,18 +7636,24 @@ $('#btn-split').addEventListener('click', async () => {
 });
 
 /* 空白页检测：没有文字层、墨迹占比又极低的页当作空白（扫描件夹的空白背面） */
-async function detectBlankPages(thr) {
+async function detectBlankPages(thr, pages = S.pages, signal, onProgress) {
+  const revision = documentRevision;
   const cv = document.createElement('canvas');
   const out = [];
-  for (let i = 0; i < S.pages.length; i++) {
-    const spec = S.pages[i];
+  for (let i = 0; i < pages.length; i++) {
+    if (signal?.aborted) return [];
+    if (revision !== documentRevision) throw new Error('文档已切换，检测已取消。');
+    onProgress?.(i+1,pages.length);
+    const spec = pages[i];
+    if (spec.model?.length) continue;
     const doc = await getPdf(spec.docId);
     const page = await doc.getPage(spec.index + 1);
     const rot = normRot(page.rotate + (spec.extraRot || 0));
     const base = page.getViewport({ scale: 1, rotation: rot });
+    if ((await page.getAnnotations()).length) continue;
     const tc = await page.getTextContent();
     if (tc.items.some((it) => it.str && it.str.trim())) continue;
-    await V.renderPage(page, cv, Math.min(1, 190 / base.width), rot, 1);
+    await V.renderPage(page, cv, Math.min(1, 190 / base.width, 360 / base.height), rot, 1);
     const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
     let dark = 0;
     for (let k = 0; k < d.length; k += 4) {
@@ -7595,7 +7674,9 @@ $('#btn-blank').addEventListener('click', async () => {
   btn.disabled = true;
   try {
     saveCurrent();
+    const revision = documentRevision;
     const blanks = await detectBlankPages(thr);
+    if (revision !== documentRevision) return;
     if (!blanks.length) return toast('没找到空白页，这份文档挺干净', 'ok');
     const ok = await confirmDialog(
       `找到 ${blanks.length} 个空白页`,
@@ -7605,15 +7686,8 @@ $('#btn-blank').addEventListener('click', async () => {
     const drop = new Set(blanks.map((b) => b.i));
     const keep = S.pages.map((_, i) => i).filter((i) => !drop.has(i));
     if (!keep.length) return toast('不能把整份文档删空', 'err');
-    const baked = await bakePdf();
-    const bytes = await T.extractPagePdf(baked, keep);
-    const beforeBm = S.bookmarks.length;
-    S.bookmarks = S.bookmarks
-      .filter((bm) => !drop.has(bm.page))
-      .map((bm) => ({ ...bm, page: bm.page - [...drop].filter((x) => x < bm.page).length }));
-    await setDocument(bytes, baseName(currentName(), '-去空白页.pdf'));
-    await renderOutline();
-    toast(`已删掉 ${blanks.length} 个空白页，剩 ${keep.length} 页${beforeBm !== S.bookmarks.length ? '（相关书签一并清理）' : ''}`, 'ok');
+    if (revision !== documentRevision) return;
+    await changePageOrder(keep.map(i => S.pages[i]),'已删除 ' + blanks.length + ' 个空白页，剩 ' + keep.length + ' 页');
   } catch (e) { fail(e, '删空白页失败'); } finally {
     btn.textContent = old;
     btn.disabled = false;
@@ -7658,7 +7732,9 @@ $('#btn-split-ranges').addEventListener('click', async () => {
 $('#btn-audit').addEventListener('click', async () => {
   if (!needDoc()) return;
   try {
-    const bytes = rawBytes() || await bakePdf();
+    const revision = documentRevision;
+    await waitForPageRender(revision);
+    const bytes = rawBytes() || await bakePdf({preserveEditable:true,watermark:false,pageno:false});
     const first = S.docs.size === 1 ? [...S.docs.values()][0] : null;
     const r = await T.auditPdf(bytes, first ? first.password : undefined);
     const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -7673,6 +7749,7 @@ $('#btn-audit').addEventListener('click', async () => {
       const span = pg.length ? `第 ${pg[0]}${pg.length > 1 ? `–${pg[pg.length - 1]}` : ''} 页` : '';
       html.push(`<div class="au-row${pg.length ? ' au-jump' : ''}"${pg.length ? ` data-jump="${pg[0]}"` : ''}><b>${esc(f.name)}</b><span class="au-tag">${esc(f.type)}</span>${f.embedded ? '<span class="au-tag">已内嵌</span>' : '<span class="au-tag warn">未内嵌</span>'}${f.subset ? '<span class="au-tag">子集</span>' : ''}${span ? `<span class="au-tag">${span}</span>` : ''}</div>`);
     }
+    if (revision !== documentRevision) return;
     $('#audit-out').innerHTML = html.join('');
     const miss = r.fonts.filter((f) => !f.embedded).length;
     toast(miss ? `有 ${miss} 个字体没内嵌，换台机器可能显示异常` : '字体全部内嵌，可以放心分发', miss ? 'err' : 'ok');
@@ -7694,20 +7771,9 @@ $('#audit-out').addEventListener('click', (e) => {
 
 /* ---------- 批量旋转选中页 ---------- */
 async function rotatePagesAt(idxs, deg) {
-  const picked = idxs.filter((i) => i >= 0 && i < S.pages.length);
-  if (!picked.length) return toast('页面范围是空的', 'err');
-  saveCurrent();
-  for (const i of picked) {
-    const spec = S.pages[i];
-    const doc = await getPdf(spec.docId);
-    const page = await doc.getPage(spec.index + 1);
-    const vp = page.getViewport({ scale: 1, rotation: normRot(page.rotate + spec.extraRot) });
-    spec.model = rotateModel(spec.model || [], deg, vp.width, vp.height);
-    spec.extraRot = normRot(spec.extraRot + deg);
-  }
-  await renderThumbs();
-  await showPage(S.cur, { noSave: true });
-  toast(`已旋转 ${picked.length} 页`, 'ok');
+  const selected = pageIds(idxs);
+  if (!selected.size) return toast('页面范围是空的','err');
+  await changePageOrder(turnPages(S.pages,selected,deg),'已旋转 ' + selected.size + ' 页');
 }
 $('#btn-rot-range-r').addEventListener('click', async () => {
   if (!needDoc()) return;
@@ -7931,40 +7997,30 @@ $('#btn-export-reset')?.addEventListener('click', () => {
 /* ---------- 按书签拆分 ---------- */
 $('#btn-split-bm').addEventListener('click', async () => {
   if (!needDoc()) return;
+  const parts = bookmarkSections(S.bookmarks,S.pages.length);
+  if (!parts.length) return toast('没有可用书签，请先添加书签或自动生成目录。','warn');
+  const revision = documentRevision;
+  const button = $('#btn-split-bm');
+  button.disabled = true;
   try {
-    const bytes = rawBytes() || await bakePdf();
-    const src = await V.openDocument(bytes);   // 书签只有 pdf.js 能读
-    const outline = await src.getOutline();
-    if (!outline || !outline.length) return toast('这份 PDF 没有书签目录，先用「自动生成目录」', 'err');
-    const total = src.numPages;
-    const marks = [];
-    for (const o of outline) {
-      const dest = typeof o.dest === 'string' ? await src.getDestination(o.dest) : o.dest;
-      let idx = 0;
-      try { idx = dest && dest[0] ? await src.getPageIndex(dest[0]) : 0; } catch { idx = 0; }
-      marks.push({ title: String(o.title || '未命名').trim(), page: clamp(idx, 0, total - 1) });
-    }
-    marks.sort((a, b) => a.page - b.page);
+    await waitForPageRender(revision);
+    const bytes = await bakePdf();
     const JSZip = await loadZip();
     const zip = new JSZip();
     const stem = baseName(currentName(), '');
-    const safe = (t) => t.replace(/[\/:*?"<>|]/g, '_').slice(0, 40) || '章节';
-    let made = 0;
-    for (let k = 0; k < marks.length; k++) {
-      const start = marks[k].page;
-      const end = k + 1 < marks.length ? marks[k + 1].page : total;
-      if (end <= start) continue;
-      const idx = [];
-      for (let i = start; i < end; i++) idx.push(i);
-      const name = `${String(k + 1).padStart(2, '0')}-${safe(marks[k].title)}.pdf`;
-      zip.file(name, await T.extractPagePdf(bytes, idx));
-      made++;
+    for (const [k,{start,end,title}] of parts.entries()) {
+      if (revision !== documentRevision) throw new Error('文档已切换，本次拆分已取消。');
+      const idx = Array.from({length:end-start},(_,i) => start+i);
+      const safe = title.replace(/[\\/:*?"<>|]/g,'_').slice(0,40) || '章节';
+      zip.file(String(k+1).padStart(2,'0') + '-' + safe + '.pdf',await T.extractPagePdf(bytes,idx));
+      showBar(k+1,parts.length);
     }
-    if (!made) return toast('书签都指向同一页，没法拆', 'err');
-    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-    download(blob, `${stem}-按书签拆分.zip`);
-    toast(`按 ${made} 个书签拆成 ${made} 份`, 'ok');
-  } catch (e) { fail(e, '按书签拆分失败'); }
+    const blob = await zip.generateAsync({type:'blob',compression:'STORE'});
+    if (revision !== documentRevision) return;
+    download(blob,stem + '-按书签拆分.zip');
+    toast('已按一级书签拆成 ' + parts.length + ' 份，包含全部 ' + S.pages.length + ' 页。','ok');
+  } catch (e) { fail(e,'按书签拆分失败'); }
+  finally { button.disabled = false; hideBar(); }
 });
 
 /* ---------- 查找替换（覆盖式） ---------- */
@@ -8531,10 +8587,14 @@ $('#btn-night').addEventListener('click', () => {
 /* 页标签（PageLabels）：只影响「显示与引用」，不改页面本身 */
 var pageLabels = [];
 var pageLabelTxt = [];
-/** 单文档时直接返回原始字节（文档级对象如附件、书签只存在原始字节里） */
+// Reusing the original bytes after a deletion could bring the deleted page
+// back via attachment editing, image extraction or the document inspector.
 function rawBytes() {
-  const ids = [...S.docs.keys()];
-  return ids.length === 1 ? S.docs.get(ids[0]).bytes : null;
+  if (S.docs.size !== 1 || busy || arranging) return null;
+  saveCurrent();
+  const [id,doc] = S.docs.entries().next().value;
+  if (Object.keys(S.forms.get(id)?.values || {}).length) return null;
+  return isOriginalLayout(S.pages,id,S.pdfs.get(id)?.numPages) ? doc.bytes : null;
 }
 
 /** 动态 file input，用完自动移除（避免在 index.html 里堆控件） */
@@ -8633,8 +8693,7 @@ $('#page-label')?.addEventListener('click', () => {
 $('#btn-plabel').addEventListener('click', async () => {
   if (!needDoc()) return;
   try {
-    const bytes = rawBytes() || (await bakePdf());
-    const now = pageLabels.length ? pageLabels : await T.getPageLabels(bytes);
+    const now = pageLabels;
     const sample = PF.labelList(now, Math.min(3, S.pages.length)).join(' ');
     const line = await dialog({
       title: '页码样式',
@@ -8656,23 +8715,21 @@ $('#btn-plabel').addEventListener('click', async () => {
         if (!one) return;
         const bits = one.split('-');
         const from = +bits[0];
-        if (!Number.isFinite(from) || from < 1 || from > S.pages.length) { bad.push(`第 ${k + 1} 行起点「${bits[0]}」不是 1–${S.pages.length} 的页码`); return; }
+        if (!Number.isInteger(from) || from < 1 || from > S.pages.length) { bad.push(`第 ${k + 1} 行起点「${bits[0]}」不是 1–${S.pages.length} 的页码`); return; }
         const style = (bits[1] || 'D').trim();
         if (!PL_STYLES.some(([k2]) => k2 === style)) { bad.push(`第 ${k + 1} 行样式「${style}」不认识`); return; }
         const start = bits[2] ? +bits[2] : 1;
-        if (!Number.isFinite(start) || start < 1) { bad.push(`第 ${k + 1} 行起始值「${bits[2]}」不是正整数`); return; }
+        if (!Number.isSafeInteger(start) || start < 1) { bad.push(`第 ${k + 1} 行起始值「${bits[2]}」不是正整数`); return; }
         spec.push({ from: from - 1, style, start: Math.floor(start), prefix: bits.slice(3).join('-').trim() });
       });
       if (bad.length) return toast(bad[0], 'err');
       spec.sort((a, b) => a.from - b.from);
       if (!spec.length || spec[0].from !== 0) spec.unshift({ from: 0, style: 'D', start: 1, prefix: '' });
     }
-    const out = await T.setPageLabels(bytes, spec);
     if (!spec) { pageLabels = []; toast('已清除页码样式，恢复 1, 2, 3…', 'ok'); }
     else { pageLabels = spec; toast(`页码样式已设置（${spec.length} 段），导出时会写进 PDF`, 'ok'); }
     refreshPageLabelTxt();
     markDirty();
-    await setDocument(out, currentName());
   } catch (e) { fail(e, '设置页码样式失败'); }
 });
 
@@ -8680,7 +8737,7 @@ $('#btn-plabel').addEventListener('click', async () => {
 $('#btn-attach-del').addEventListener('click', async () => {
   if (!needDoc()) return;
   try {
-    const bytes = rawBytes() || (await bakePdf());
+    const bytes = rawBytes() || await bakePdf({preserveEditable:true,watermark:false,pageno:false});
     const list = await T.listAttachments(bytes);
     if (!list.length) return toast('这份文档没有内嵌附件', 'err');
     const name = await dialog({
@@ -8718,8 +8775,7 @@ $('#btn-attach').addEventListener('click', () => {
 $('#btn-attach-get').addEventListener('click', async () => {
   if (!needDoc()) return;
   try {
-    // 附件是文档级对象，重新烘焙会丢，必须读原始字节
-    const bytes = rawBytes() || (await bakePdf());
+    const bytes = rawBytes() || await bakePdf({preserveEditable:true,watermark:false,pageno:false});
     const list = await T.listAttachments(bytes);
     if (!list.length) return toast('这份文档没有内嵌附件', 'err');
     let name = list[0].name;
@@ -9435,8 +9491,10 @@ $('#btn-bm-add').addEventListener('click', async () => {
     sub: `指向第 ${S.cur + 1} 页`,
     value: `第 ${S.cur + 1} 页`
   });
-  if (!title) return;
+  if (!title?.trim()) return;
   S.bookmarks.push({ title: title.trim(), page: S.cur, depth: 0 });
+  markDirty();
+  refreshBadges();
   await renderOutline();
   $('#outline-list').hidden = false;
   toast('书签已添加，导出 PDF 后可在阅读器目录里看到', 'ok');
@@ -11781,14 +11839,7 @@ $('#btn-reverse').addEventListener('click', async () => {
   if (!needDoc()) return;
   const n = S.pages.length;
   if (n < 2) { toast('只有一页，不用反转'); return; }
-  saveCurrent();
-  S.pages.reverse();
-  S.bookmarks.forEach((b) => { b.page = n - 1 - b.page; });
-  S.cur = n - 1 - S.cur;
-  await renderThumbs();
-  await showPage(S.cur, { noSave: true });
-  markDirty();
-  toast(`已反转 ${n} 页的顺序`, 'ok');
+  await changePageOrder(S.pages.slice().reverse(),'已反转 ' + n + ' 页的顺序');
 });
 
 /* ================= 在指定位置插入其它 PDF 的页 ================= */
@@ -11887,59 +11938,16 @@ async function replacePageWith(file, at) {
 /* 把多页一起导成 PNG，打包成 zip（缩略图右键，多选时用） */
 /* 把选中的页整体挪到最前 / 最后：页序、书签页码、当前页与选中状态一起跟着走 */
 function moveSelectedPages(idxs, where) {
-  const list = [...new Set(idxs)].filter((i) => i >= 0 && i < S.pages.length).sort((a, b) => a - b);
-  if (!list.length) return;
-  if (list.length === S.pages.length) { toast('选中的就是全部页，不需要移动', 'warn'); return; }
-  saveCurrent();
-  const set = new Set(list);
-  const moved = list.map((i) => S.pages[i]);
-  const rest = S.pages.filter((_, i) => !set.has(i));
-  const next = where === 'first' ? [...moved, ...rest] : [...rest, ...moved];
-  const curSpec = S.pages[S.cur];
-  const map = new Map();
-  next.forEach((sp, ni) => {
-    const oi = S.pages.indexOf(sp);
-    if (oi >= 0) map.set(oi, ni);
-  });
-  S.pages = next;
-  S.bookmarks.forEach((b) => { if (map.has(b.page)) b.page = map.get(b.page); });
-  const ni = next.indexOf(curSpec);
-  S.cur = ni >= 0 ? ni : 0;
-  renderThumbs();  /* renderThumbs 开头会清空多选，所以先重建再设回 */
-  S.thumbSel.clear();
-  list.forEach((oi) => {
-    const to = map.get(oi);
-    if (to != null) S.thumbSel.add(to);
-  });
-  paintThumbSel();
-  showPage(S.cur, { noSave: true });
-  markDirty();
-  toast(`已把 ${list.length} 页移到${where === 'first' ? '最前' : '最后'}`, 'ok');
+  const selected = pageIds(idxs);
+  if (selected.size === S.pages.length) return toast('已选全部页，不需要移动。');
+  const next = movePages(S.pages,selected,where === 'first' ? 0 : S.pages.length);
+  return changePageOrder(next,'已移动 ' + selected.size + ' 页');
 }
 
 function reverseSelectedPages(idxs) {
-  const list = [...new Set(idxs)].filter((i) => i >= 0 && i < S.pages.length).sort((a, b) => a - b);
-  if (list.length < 2) return toast('至少选两页才能反转顺序', 'err');
-  saveCurrent();
-  const oldAt = new Map();
-  S.pages.forEach((sp, i) => oldAt.set(i, sp));
-  const specs = list.map((i) => S.pages[i]).reverse();
-  list.forEach((at, k) => { S.pages[at] = specs[k]; });
-  const nowAt = new Map();
-  S.pages.forEach((sp, i) => nowAt.set(sp, i));
-  S.bookmarks.forEach((b) => {
-    const sp = oldAt.get(b.page);
-    if (sp && nowAt.has(sp)) b.page = nowAt.get(sp);
-  });
-  const curSpec = oldAt.get(S.cur);
-  if (curSpec && nowAt.has(curSpec)) S.cur = nowAt.get(curSpec);
-  renderThumbs();
-  S.thumbSel.clear();
-  list.forEach((i) => S.thumbSel.add(i));
-  paintThumbSel();
-  showPage(S.cur, { noSave: true });
-  markDirty();
-  toast(`已反转 ${list.length} 页的顺序`, 'ok');
+  const selected = pageIds(idxs);
+  if (selected.size < 2) return toast('至少选两页才能反转顺序','err');
+  return changePageOrder(reversePages(S.pages,selected),'已反转 ' + selected.size + ' 页的顺序');
 }
 
 async function clearAnnotsForPages(idxs) {
@@ -12157,8 +12165,9 @@ async function sendPageToPdf(idx) {
 async function insertPdfPages(file, at) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const pdf = await V.openDocument(bytes.slice(0));
+    const pdf = await V.openDocument(bytes);
     const n = pdf.numPages;
+    await V.disposeDocument(pdf);
     const r = await dialog({ title: '插入哪些页', sub: `${file.name} 共 ${n} 页，插到第 ${at + 1} 页前`, value: `1-${n}` });
     if (r === null) return;
     const idx = parseRange(r, n);
@@ -13149,8 +13158,10 @@ function openRescanMenu(anchor) {
 async function markSizeDiffs() {
   if (!S.pages.length) { sizeMarkCache.clear(); return; }
   const base = await sizeKeyAt(0);
+  const generation = thumbGeneration;
   const els = $$('#thumb-list .thumb');
   for (let i = 0; i < S.pages.length; i++) {
+    if (generation !== thumbGeneration) return;
     const el = els[i];
     if (!el) continue;
     const k = await sizeKeyAt(i);

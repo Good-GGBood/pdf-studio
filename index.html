@@ -73,6 +73,49 @@
     <footer>需要修改原有段落或长文本续页？ <a href="/tools/edit-my-pdf/">打开原文编辑器 ↗</a></footer>
   </div>
 </section>
+<dialog id="page-manager" aria-labelledby="pm-title">
+  <header>
+    <div class="pm-title"><h2 id="pm-title">整理页面</h2><span id="pm-name"></span></div>
+    <label class="pm-scale">缩略图<input id="pm-size" type="range" min="125" max="240" step="5" value="160" aria-label="缩略图大小"></label>
+    <button data-pm="undo" title="撤销整理 (Ctrl+Z)" aria-label="撤销整理" disabled></button>
+    <button data-pm="redo" title="重做整理 (Ctrl+Y)" aria-label="重做整理" disabled></button>
+    <button data-pm="close" aria-label="关闭页面整理" title="关闭 (Esc)"></button>
+  </header>
+  <div class="pm-tools">
+    <div class="pm-row pm-pick">
+      <strong id="pm-count" role="status"></strong>
+      <div class="pm-cluster">
+        <button data-pm="all">全选</button><button data-pm="odd">奇数页</button><button data-pm="even">偶数页</button>
+        <button data-pm="inverse">反选</button><button data-pm="none">清除</button>
+        <button data-pm="blank" title="检测并选中可能的空白页，不会自动删除">查空白</button>
+      </div>
+      <select id="pm-source" aria-label="按来源文件选择页面"></select>
+      <div class="pm-entry"><input id="pm-range" type="text" placeholder="页码，如 1, 3-5" aria-label="按当前页码选择"><button data-pm="select">选取</button></div>
+    </div>
+    <div class="pm-row pm-actions">
+      <div class="pm-cluster">
+        <button data-pm="left" data-pick>左旋</button><button data-pm="right" data-pick>右旋</button>
+        <button data-pm="copy" data-pick title="在选区最后一页后插入副本">复制</button>
+        <button data-pm="delete" data-pick title="删除所选页，至少保留一页">删除</button>
+      </div>
+      <div class="pm-cluster">
+        <button data-pm="first" data-pick>置顶</button><button data-pm="last" data-pick>置底</button>
+        <button data-pm="reverse" data-pick>倒序</button>
+      </div>
+      <div class="pm-entry"><input id="pm-position" type="number" min="1" step="1" placeholder="目标页码" aria-label="移动后的起始页码"><button data-pm="move" data-pick>移动到</button></div>
+    </div>
+  </div>
+  <div id="pm-grid" role="group" aria-label="点击页面可多选，拖动可调整顺序"></div>
+  <footer>
+    <div id="pm-status"><button data-pm="stop" type="button" hidden>停止检测</button><span id="pm-message" role="status"></span><span>点击多选，Shift 连选。拖动排序或输入目标页码。</span></div>
+    <button data-pm="download" data-pick title="按预览顺序另存所选页面，不修改当前文档">下载选页</button>
+    <button data-pm="apply" title="将本次整理应用到工作台，关闭后不能撤销页序" disabled>应用更改</button>
+  </footer>
+  <div id="pm-discard" hidden role="alert">
+    <strong>放弃尚未应用的更改？</strong>
+    <button data-pm="stay">继续整理</button><button data-pm="discard">放弃更改</button>
+  </div>
+</dialog>
 <div id="app">
   <!-- ===================== 功能区 ===================== -->
   <div id="ribbon">
@@ -381,6 +424,9 @@
       <div class="rb-panel" data-panel="page">
         <div class="group">
           <div class="g-body">
+            <button class="tool big" id="btn-organize" title="整理页面：多选、排序、旋转、复制、删除或下载选页">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="8" rx="1"/><rect x="14" y="3" width="7" height="8" rx="1"/><rect x="3" y="15" width="7" height="6" rx="1"/><path d="M14 18h7m-3-3 3 3-3 3"/></svg><span>整理页面</span>
+            </button>
             <button class="tool big" id="btn-rot-l" title="当前页左旋 90°">
               <svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 1 1 8 8H7"/><path d="M4 5v4h4"/></svg><span>左旋</span>
             </button>
@@ -531,7 +577,7 @@
               </select>
             </div>
             <div class="range-row">
-              <button class="btn" id="btn-split-bm" title="按 PDF 书签目录的层级，把每章拆成一个独立 PDF">按书签拆分</button>
+              <button class="btn" id="btn-split-bm" title="按当前一级书签分章下载 ZIP，首个书签之前的页面单独保存"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-7-4-7 4zM9 7h6m-6 4h4"/></svg><span>按书签拆分</span></button>
             </div>
             <div class="range-row">
               <button class="btn" id="btn-rot-range-l" title="把上面范围内的页整页左旋 90°">选中页左旋</button>
@@ -1130,7 +1176,7 @@
   <!-- ===================== 主体 ===================== -->
   <main>
     <aside class="panel left">
-      <div class="panel-head reader-sidebar-head"><div class="sidebar-title"><span>页面 <b id="page-count">0</b></span><div><button class="mini" id="btn-insert" title="在末尾插入空白页" aria-label="添加空白页">＋</button><details class="side-actions"><summary title="书签操作">···</summary><div class="side-actions-panel"><button class="mini" id="btn-bm-add" title="把当前页加为书签（导出后写入目录）">＋书签</button>
+      <div class="panel-head reader-sidebar-head"><div class="sidebar-title"><span>页面 <b id="page-count">0</b></span><div><button class="mini" id="btn-insert" title="在当前页后插入空白页" aria-label="添加空白页">＋</button><details class="side-actions"><summary title="书签操作">···</summary><div class="side-actions-panel"><button class="mini" id="btn-bm-add" title="把当前页加为书签（导出后写入目录）">＋书签</button>
 <button class="mini" id="btn-bm-prev" title="跳到上一个书签（Alt+↑）">↑书签</button>
 <button class="mini" id="btn-bm-next" title="跳到下一个书签（Alt+↓）">↓书签</button>
 <button class="mini" id="btn-bm-paste" title="粘贴一段目录文本，自动按缩进和页码生成书签">粘贴目录</button>
@@ -1149,7 +1195,11 @@
             <option value="130">小</option>
             <option value="192" selected>中</option>
             <option value="260">大</option>
-          </select></div></div>
+          </select></div>
+          <button id="side-organize" type="button" title="打开页面网格，支持多选、排序和提取">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v8H3zM14 3h7v8h-7zM3 15h7v6H3zm11 3h7m-3-3 3 3-3 3"/></svg>
+            <span>整理页面</span>
+          </button></div>
       <div id="outline-list" class="outline-list" hidden></div>
       <div id="annots-list" class="outline-list annots-list" hidden></div>
       <div id="thumb-menu" class="ctx-menu" hidden></div>
