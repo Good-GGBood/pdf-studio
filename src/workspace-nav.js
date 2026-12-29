@@ -123,8 +123,9 @@ export function initWorkspaceNavigation() {
   new MutationObserver(sync).observe(document.body,{attributes:true,attributeFilter:['class']});
   fileMenu.addEventListener('toggle',()=>{if(fileMenu.open)closeSettings();});
   document.getElementById('btn-panel-close').addEventListener('click',()=>closeSettings(true));
-  document.addEventListener('click',event=>{if(!event.target.closest('#tool-panel,.office-details,.rb-find,#dialog,a[download]'))closeSettings();});
+  document.addEventListener('click',event=>{if(!event.target.closest('#tool-panel,.office-details,.rb-find,#dialog,dialog,a[download]'))closeSettings();});
   document.addEventListener('keydown',event=>{
+    if (event.target.closest?.('dialog[open]') || !document.getElementById('dialog').hidden) return;
     if(event.key==='Escape'&&document.body.classList.contains('office-settings-open')){event.preventDefault();event.stopPropagation();closeSettings(true);}
   },{capture:true});
   document.addEventListener('ribbon-reveal',event=>{

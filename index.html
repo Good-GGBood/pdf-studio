@@ -852,113 +852,109 @@
             <button class="tool big" id="btn-docx" title="转成 Word（.docx）：按文字层还原段落、分行、字号、对齐、缩进、表格与图片位置，纯前端生成不传服务器（复杂图文混排仍不还原）">
               <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/></svg><span>转 Word</span>
             </button>
-            <button class="tool big" id="btn-table" title="按文字层的行列对齐识别表格，导出 CSV（Excel 直接打开）；无线框也能认，扫描件请先 OCR">
+            <button class="tool big" id="btn-table" title="预览并筛选表格，可下载 CSV 或每表一个 CSV 的 ZIP">
               <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 10h18M9 10v10M15 10v10"/></svg><span>表格 CSV</span>
             </button>
-            <button class="tool big" id="btn-xlsx" title="把识别到的表格导出成 .xlsx：每张表格一个工作表，数字保持数字（可直接求和），列宽自适应">
+            <button class="tool big" id="btn-xlsx" title="预览并筛选表格，按表分工作表或合并同表头数据，保留长编号">
               <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 10h18M9 4v16M14 10l4 4M18 10l-4 4"/></svg><span>表格 Excel</span>
             </button>
-            <div class="srow docx-opt" title="转 Word 时是否把 PDF 里的图片也放进去（按原位置插到段落之间）">
-              <label class="chk"><input type="checkbox" id="opt-docx-img" checked /> 带图片</label>
-              <label class="chk" title="表格首行在 Word 里跨页重复（长表格翻页时表头自动再来一遍）"><input type="checkbox" id="opt-docx-thead" checked /> 表头重复</label>
-            </div>
-            <div class="srow docx-opt" title="按原稿保留文字颜色（会多渲染一遍页面取色）；首行缩进按中文公文习惯缩两字">
-              <label class="chk"><input type="checkbox" id="opt-docx-color" checked /> 文字颜色</label>
-              <label class="chk"><input type="checkbox" id="opt-docx-indent" /> 首行缩进</label>
-            </div>
-            <div class="srow docx-opt" title="扫描页（没有文字层）整页转成图片时的分辨率：越高越清晰，docx 也越大">
-              <span>扫描图</span>
-              <select id="docx-scan-q" class="rb-select" style="width:74px">
+            <section id="word-settings" aria-label="Word 转换设置">
+              <div class="word-filter">
+                <label for="docx-range">Word 页码</label>
+                <input id="docx-range" class="rb-input" placeholder="全部页，如 1,3-5" title="仅转换这些原文页；留空表示全文" />
+                <button type="button" id="word-current">当前页</button>
+                <button type="button" id="word-all">全部</button>
+              </div>
+              <div id="word-count" role="status"></div>
+              <div class="word-grid">
+                <label class="chk"><input type="checkbox" id="opt-docx-img" checked /> 带图片</label>
+                <label class="chk"><input type="checkbox" id="opt-docx-color" checked /> 文字颜色</label>
+                <label class="chk"><input type="checkbox" id="opt-docx-indent" /> 首行缩进</label>
+                <label class="word-field">分栏<select id="docx-cols" class="rb-select">
+                  <option value="auto" selected>自动识别</option>
+                  <option value="1">单栏</option>
+                  <option value="2">双栏</option>
+                </select></label>
+              </div>
+              <details>
+                <summary>扫描件与图注</summary>
+                <div class="word-grid">
+                <label class="word-field">精度<select id="docx-scan-q" class="rb-select">
                 <option value="1">1x</option>
                 <option value="1.5">1.5x</option>
                 <option value="2" selected>2x</option>
-              </select>
-              <label class="chk" title="扫描页整页转图时先做一次去底色（灰底、阴影变白），字更清楚"><input type="checkbox" id="docx-scan-clean" /> 去底色</label>
-              <label class="chk" title="扫描页整页转成灰度图（彩色印章、手写批注会变灰），Word 文件更小、打印更省墨"><input type="checkbox" id="docx-scan-gray" /> 灰度</label>
-          <label class="chk" title="扫描件转纯黑白（按亮度阈值二值化）：文字最锐利、文件最小，适合纯文字页"><input type="checkbox" id="docx-scan-bw" /> 二值化</label>
-              <label class="chk" title="扫描页整页转图后自动裁掉四周白边（按内容包围盒），正文占满页宽"><input type="checkbox" id="docx-scan-trim" /> 裁白边</label>
-            <label class="chk" title="整页扫描图下面加一行小字图注（第几页、纠偏了多少度）"><input type="checkbox" id="docx-img-cap" checked /> 图注</label>
-            <input type="text" id="docx-img-cap-fmt" class="rb-num" style="width:186px" value="第 {page} 页扫描图{deg}" title="图注模板：{page} 页码、{total} 总页数、{deg} 纠偏角度" />
-              <label class="chk" title="扫描页整页转图前自动纠正轻微倾斜（按纸张/文字边缘拟合角度，摆正后再进 Word）"><input type="checkbox" id="docx-scan-deskew" /> 纠偏</label>
-              <label class="chk" title="表格首行加底色，跟正文分开（WPS/Word 里最常见的表头样式）"><input type="checkbox" id="docx-thead-fill" /> 表头底色</label>
-              <select id="docx-thead-color" class="rb-select" style="width:66px" title="表头底色深浅">
+              </select></label>
+                <label class="word-field">去底色强度<select id="docx-clean-str" class="rb-select">
+                <option value="light">轻</option>
+                <option value="std" selected>标准</option>
+                <option value="strong">强</option>
+              </select></label>
+                <label class="chk" title="扫描页整页转图时先做一次去底色（灰底、阴影变白），字更清楚"><input type="checkbox" id="docx-scan-clean" /> 去底色</label>
+                <label class="chk" title="扫描页整页转成灰度图（彩色印章、手写批注会变灰），Word 文件更小、打印更省墨"><input type="checkbox" id="docx-scan-gray" /> 灰度</label>
+                <label class="chk" title="扫描件转纯黑白（按亮度阈值二值化）：文字最锐利、文件最小，适合纯文字页"><input type="checkbox" id="docx-scan-bw" /> 二值化</label>
+                <label class="chk" title="扫描页整页转图后自动裁掉四周白边（按内容包围盒），正文占满页宽"><input type="checkbox" id="docx-scan-trim" /> 裁白边</label>
+                <label class="chk" title="扫描页整页转图前自动纠正轻微倾斜（按纸张/文字边缘拟合角度，摆正后再进 Word）"><input type="checkbox" id="docx-scan-deskew" /> 纠偏</label>
+                <label class="chk" title="整页扫描图下面加一行小字图注（第几页、纠偏了多少度）"><input type="checkbox" id="docx-img-cap" checked /> 图注</label>
+              </div>
+                <label class="word-field">图注模板<input type="text" id="docx-img-cap-fmt" class="rb-num" value="第 {page} 页扫描图{deg}" title="图注模板：{page} 页码、{total} 总页数、{deg} 纠偏角度" /></label>
+              </details>
+              <details>
+                <summary>表格样式</summary>
+                <div class="word-grid">
+                <label class="chk" title="表格首行在 Word 里跨页重复（长表格翻页时表头自动再来一遍）"><input type="checkbox" id="opt-docx-thead" checked /> 表头重复</label>
+                <label class="chk" title="表格单元格上下内边距压到最小、行内间距归零，长表格一页能塞下更多行"><input type="checkbox" id="docx-compact" /> 紧凑表格</label>
+                <label class="chk" title="表格首行加底色，跟正文分开（WPS/Word 里最常见的表头样式）"><input type="checkbox" id="docx-thead-fill" /> 表头底色</label>
+                <label class="word-field">颜色<select id="docx-thead-color" class="rb-select" title="表头底色深浅">
                 <option value="F2F4F7" selected>浅灰</option>
                 <option value="E8F2FF">淡蓝</option>
                 <option value="FEF3C7">淡黄</option>
                 <option value="E9F7EF">淡绿</option>
-              </select>
-              <label class="chk" title="表格数据行隔行加底色，长表格更好读"><input type="checkbox" id="docx-zebra" /> 隔行底色</label>
-              <select id="docx-zebra-color" class="rb-select" style="width:66px" title="隔行底色深浅">
+              </select></label>
+                <label class="chk" title="表格数据行隔行加底色，长表格更好读"><input type="checkbox" id="docx-zebra" /> 隔行底色</label>
+                <label class="word-field">颜色<select id="docx-zebra-color" class="rb-select" title="隔行底色深浅">
                 <option value="F8FAFC" selected>浅灰</option>
                 <option value="F5F9FF">淡蓝</option>
                 <option value="FFFBF0">淡黄</option>
-              </select>
-              <label class="chk" title="表格单元格上下内边距压到最小、行内间距归零，长表格一页能塞下更多行"><input type="checkbox" id="docx-compact" /> 紧凑表格</label>
-              <select id="docx-rowh" class="rb-select" style="width:92px" title="表格行高：自动按内容；紧凑 20pt / 宽松 28pt 是最小行高"><option value="" selected>行高 自动</option><option value="400">行高 紧凑</option><option value="560">行高 宽松</option></select>
-              <label class="chk" title="Word 页脚里的页码域编号方式">页码
-                <select id="docx-pn-style" class="rb-select" style="width:78px">
-                  <option value="arabic" selected>1,2,3</option>
-                  <option value="roman">i,ii,iii</option>
-                  <option value="alpha">A,B,C</option>
-                </select>
-              </label>
-            </div>
-            <div class="srow docx-opt" title="扫描页整页转图前的去底色强度：强会把灰底彻底推白，但浅色字可能变淡">
-              <span>底色</span>
-              <select id="docx-clean-str" class="rb-select" style="width:76px">
-                <option value="light">轻</option>
-                <option value="std" selected>标准</option>
-                <option value="strong">强</option>
-              </select>
-              <label class="chk" title="Word 页码的起始值（第几页算第 1 页）">起始
-                <input type="number" id="docx-pn-start" value="1" min="1" max="9999" style="width:52px" />
-              </label>
-            </div>
-            <div class="srow docx-opt" title="Word 页眉页脚的字号与颜色">
-              <span>页眉</span>
-              <select id="docx-hf-size" class="rb-select" style="width:64px">
+              </select></label>
+                <select id="docx-rowh" class="rb-select" title="表格行高：自动按内容；紧凑 20pt / 宽松 28pt 是最小行高"><option value="" selected>行高 自动</option><option value="400">行高 紧凑</option><option value="560">行高 宽松</option></select>
+                <select id="docx-colw" class="rb-select" title="Word 表格列宽算法：按原稿列间距，或按内容长度自适应（两者各占一半权重）"><option value="pitch" selected>列宽 原稿</option><option value="auto">列宽 内容</option></select>
+              </div>
+              </details>
+              <details>
+                <summary>页眉、页脚与编号</summary>
+                <div class="word-grid">
+                <label class="word-field">字号<select id="docx-hf-size" class="rb-select">
                 <option value="8">8pt</option>
                 <option value="9" selected>9pt</option>
                 <option value="10.5">10.5pt</option>
                 <option value="12">12pt</option>
-              </select>
-              <select id="docx-hf-color" class="rb-select" style="width:76px">
+              </select></label>
+                <label class="word-field">颜色<select id="docx-hf-color" class="rb-select">
                 <option value="666666" selected>灰</option>
                 <option value="000000">黑</option>
                 <option value="1f4e79">深蓝</option>
                 <option value="c00000">红</option>
-              </select>
-              <label class="chk" title="页眉下面、页脚上面加一条细分隔线（公文样式）"><input type="checkbox" id="docx-hf-rule" /> 分隔线</label>
-            </div>
-            <div class="srow docx-opt" title="页脚页码的写法；「保持原样」就用 PDF 里原有的文字">
-              <span>页码</span>
-              <select id="docx-pn-fmt" class="rb-select" style="width:104px">
+              </select></label>
+                <label class="word-field">编号<select id="docx-pn-style" class="rb-select">
+                  <option value="arabic" selected>1,2,3</option>
+                  <option value="roman">i,ii,iii</option>
+                  <option value="alpha">A,B,C</option>
+                </select></label>
+                <label class="word-field">起始<input type="number" id="docx-pn-start" value="1" min="1" max="9999" /></label>
+                <label class="chk" title="页眉下面、页脚上面加一条细分隔线（公文样式）"><input type="checkbox" id="docx-hf-rule" /> 分隔线</label>
+                <select id="docx-pn-fmt" class="rb-select">
                 <option value="keep" selected>保持原样</option>
                 <option value="zh">第 N 页 共 M 页</option>
                 <option value="slash">N / M</option>
                 <option value="en">Page N of M</option>
               </select>
-              <label class="chk" title="双栏排版的书页：按「左栏读完再读右栏」的顺序排段落">分栏
-                <select id="docx-cols" class="rb-select" style="width:80px">
-                  <option value="auto" selected>自动识别</option>
-                  <option value="1">单栏</option>
-                  <option value="2">双栏</option>
-                </select>
-          <select id="docx-colw" class="rb-select" style="width:96px" title="Word 表格列宽算法：按原稿列间距，或按内容长度自适应（两者各占一半权重）"><option value="pitch" selected>列宽 原稿</option><option value="auto">列宽 内容</option></select>
-          <button class="btn mini" id="btn-scan-preset" title="扫描件一键增强：去底色 + 灰度 + 纠偏 + 裁白边 + 紧凑表格">扫描增强</button>
-          <button class="btn mini" id="btn-convert-reset" title="把转换面板所有选项恢复成默认值">恢复默认</button>
-              </label>
-            </div>
-            <div class="srow docx-opt" title="表格 CSV 的列分隔符；Excel 中文环境里用分号或制表符更少出错">
-              <span>分隔</span>
-              <select id="csv-sep" class="rb-select" style="width:74px">
-                <option value=",">逗号</option>
-                <option value=";">分号</option>
-                <option value="&#9;">制表符</option>
-              </select>
-              <input id="csv-cols" class="rb-input" style="width:64px" placeholder="全部列" title="只导出这几列（从 1 开始，逗号分隔，如 1,3）；留空=全部列" />
-              <input id="csv-rows" class="rb-input" style="width:64px" placeholder="全部行" title="只导出这几行（从 1 开始，支持 2-10，如 2-5）；留空=全部行" />
-            </div>
+              </div>
+              </details>
+              <div class="word-actions">
+                <button class="btn mini" id="btn-scan-preset" title="扫描件一键增强：去底色 + 灰度 + 纠偏 + 裁白边 + 紧凑表格">扫描增强</button>
+                <button class="btn mini" id="btn-convert-reset" title="把转换面板所有选项恢复成默认值">恢复默认</button>
+              </div>
+            </section>
             <button class="tool big" disabled title="需服务端渲染引擎">
               <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/></svg><span>转 PPT</span>
             </button>

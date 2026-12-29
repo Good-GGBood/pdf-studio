@@ -1,0 +1,54 @@
+<header>
+  <h2 id="tx-heading">提取表格</h2>
+  <button class="tx-close" aria-label="关闭" title="关闭 (Esc)">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+  </button>
+</header>
+<div class="tx-body">
+  <div class="tx-scope">
+    <label for="tx-pages">原文页码</label>
+    <input id="tx-pages" placeholder="全部页，如 1,3-5" autocomplete="off" aria-describedby="tx-status">
+    <button data-pick="all">全部页</button><button data-pick="current">当前页</button><button data-pick="picked">选中页</button>
+    <span id="tx-scan" role="status"></span>
+  </div>
+  <section class="tx-preview" aria-label="表格预览">
+    <div class="tx-index">
+      <div class="tx-listhead"><label><input type="checkbox" id="tx-all">全选</label><span id="tx-count"></span></div>
+      <div id="tx-list"></div>
+    </div>
+    <div class="tx-content">
+      <div class="tx-bar">
+        <strong id="tx-title">数据预览</strong>
+        <span id="tx-size"></span>
+        <button id="tx-copy" title="用制表符分列，可粘贴到电子表格">复制此表</button>
+      </div>
+      <div id="tx-data" tabindex="0" aria-label="筛选后的表格"></div>
+      <div class="tx-pager" hidden>
+        <span></span><button id="tx-prev">上一组</button><button id="tx-next">下一组</button>
+      </div>
+    </div>
+  </section>
+  <div class="tx-settings">
+    <label>输出格式<select id="tx-format">
+      <option value="xlsx">Excel (.xlsx)</option>
+      <option value="csv">CSV 单文件</option>
+      <option value="zip">分表 CSV (.zip)</option>
+    </select></label>
+    <label>保留行<input id="tx-rows" placeholder="全部行，如 1,3-5" autocomplete="off"></label>
+    <label>保留列<input id="tx-cols" placeholder="全部列，如 3,1" autocomplete="off"></label>
+    <label id="tx-type">数字处理<select id="tx-number"><option value="auto">自动识别数字</option><option value="text">全部保留为文本</option></select></label>
+    <label id="tx-delimiter">分隔符<select id="tx-sep"><option value=",">逗号</option><option value=";">分号</option><option value="&#9;">制表符</option></select></label>
+  </div>
+  <div class="tx-checks">
+    <label><input id="tx-header" type="checkbox" checked>首行作为表头</label>
+    <label><input id="tx-merge" type="checkbox">合并同表头的表格</label>
+    <label><input id="tx-source" type="checkbox" checked>标注页码和表号</label>
+    <button id="tx-reset">清空筛选</button>
+  </div>
+  <p id="tx-status" role="status"></p>
+</div>
+<footer>
+  <span id="tx-summary"></span>
+  <button class="tx-cancel">取消</button>
+  <button id="tx-save" disabled>下载 Excel</button>
+</footer>

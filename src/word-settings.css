@@ -1,0 +1,24 @@
+#ribbon #word-settings { width:100%; min-width:0; padding:8px 0; font-size:13px; color:var(--text) }
+#ribbon #word-settings :is(.word-actions,.word-filter,.word-field,.chk) { display:flex; gap:6px; align-items:center; min-width:0; white-space:nowrap; color:var(--text); font-size:13px; height:auto; margin:0 }
+#ribbon #word-settings .word-actions { padding-top:10px }
+#ribbon #word-settings button { height:30px; padding:0 8px; border:1px solid var(--line-d); color:var(--text); border-radius:5px; font-size:12px; background:var(--panel); cursor:pointer }
+#ribbon #word-settings button:hover { color:var(--blue-d); background:var(--blue-l) }
+#ribbon #word-settings :is(input:not([type=checkbox]),select) { box-sizing:border-box; min-width:0; width:100%; max-width:none; height:31px; border-radius:5px; border:1px solid var(--line-d); color:var(--text); background:var(--panel); font-size:13px; padding:0 5px; text-align:left; flex:1 }
+#ribbon #word-settings input[type=checkbox] { width:15px; height:15px; margin:0; accent-color:var(--blue) }
+#ribbon #word-settings :is(button,summary,input,select):focus-visible { outline:2px solid var(--blue); outline-offset:1px }
+#ribbon #word-settings .word-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center; gap:7px 12px; margin:10px 0 }
+#ribbon #word-settings #word-count { font-size:12px; margin:5px 0; color:var(--text2); white-space:normal; overflow-wrap:anywhere }
+#ribbon #word-settings input[aria-invalid=true] { border-color:#c63539 }
+#ribbon #word-settings:has([aria-invalid=true]) #word-count { color:#b5222e }
+body.theme-dark #ribbon #word-settings:has([aria-invalid=true]) #word-count { color:#ffb3ad }
+#ribbon #word-settings details { border-bottom:1px solid var(--line); padding:0 0 3px }
+#ribbon #word-settings details[open] { padding-bottom:10px }
+#ribbon #word-settings summary { cursor:pointer; color:var(--text); font-size:13px; font-weight:600; padding:8px 0 }
+#ribbon #word-settings summary:hover { color:var(--blue-d) }
+#ribbon #word-settings .word-grid>select { min-width:0; width:100% }
+@media(max-width:380px) {
+  #ribbon #word-settings .word-filter { flex-wrap:wrap }
+  #ribbon #word-settings .word-grid .word-field { flex-direction:column; align-items:stretch; gap:2px }
+  #ribbon #word-settings .word-grid .word-field :is(select,input[type=number]) { flex:none }
+  #ribbon #word-settings .word-field select { min-width:68px }
+}

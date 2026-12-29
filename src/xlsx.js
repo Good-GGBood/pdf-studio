@@ -3,6 +3,7 @@
 
 const XESC = (s) =>
   String(s)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,'')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -25,12 +26,15 @@ const numLike = (v) => {
   const t = String(v).trim();
   if (!/^-?\d+(\.\d+)?$/.test(t)) return null;
   if (/^-?0\d/.test(t)) return null;
+  // Spreadsheet numeric cells cannot retain more than 15 significant digits.
+  if (t.replace(/[-.]/g,'').replace(/^0+/,'').length > 15 || t.length > 300) return null;
   return t;
 };
 
-const cellXml = (ref, v, style = '') => {
+const cellXml = (ref, v, style = '', text = false) => {
   const st = style ? ` s="${style}"` : '';
-  const num = numLike(v);
+  if (String(v).length > 32767) throw new Error('单元格 ' + ref + ' 内容过长，无法完整写入 Excel，请改用 CSV。');
+  const num = text ? null : numLike(v);
   if (num !== null) return `<c r="${ref}"${st}><v>${num}</v></c>`;
   if (!String(v).length) return '';
   return `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${XESC(v)}</t></is></c>`;
@@ -38,15 +42,18 @@ const cellXml = (ref, v, style = '') => {
 
 /* opt: { rowH: { 行序号(0基): 行高磅 }, drawing: 是否有浮动图片, rowStyle: { 行序号(0基): 样式号 } } */
 const sheetXml = (rows, opt = {}) => {
+  const header = opt.header !== false;
   const rowH = opt.rowH || {};
   const rowStyle = opt.rowStyle || {};
   const cellStyle = opt.cellStyle || {};
+  const nCol = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  if (rows.length > 1048576 || nCol + (opt.note ? 2 : 0) > 16384) throw new Error('行列数超出 Excel 工作表限制，请缩小范围或使用 CSV。');
   const body = rows
     .map((r, ri) => {
-      const rs = ri === 0 ? '1' : rowStyle[ri] || '';
-      const cells = r.map((v, ci) => cellXml(colName(ci) + (ri + 1), v, cellStyle[`${ri}:${ci}`] || rs)).join('');
+      const rs = header && ri === 0 ? '1' : rowStyle[ri] || '';
+      const cells = r.map((v, ci) => cellXml(colName(ci) + (ri + 1), v, cellStyle[`${ri}:${ci}`] || rs,opt.text)).join('');
       // 表头右侧留一格写「这份表是按什么条件导的」，不占行、不影响冻结与筛选范围
-      const noteCell = ri === 0 && opt.note ? cellXml(colName(r.length + 1) + '1', opt.note) : '';
+      const noteCell = ri === 0 && opt.note ? cellXml(colName(nCol + 1) + '1', opt.note) : '';
       const ht = rowH[ri] ? ` ht="${rowH[ri]}" customHeight="1"` : '';
       if (!cells && !ht) return '';
       return `<row r="${ri + 1}"${ht}>${cells}${noteCell}</row>`;
@@ -54,7 +61,6 @@ const sheetXml = (rows, opt = {}) => {
     .join('');
   // 列宽按每列最长内容粗估，避免全挤成默认宽度
   const widths = [];
-  const nCol = rows.reduce((m, r) => Math.max(m, r.length), 0);
   for (let ci = 0; ci < nCol; ci++) {
     const w = rows.reduce((m, r) => Math.max(m, String(r[ci] ?? '').length), 0);
     widths.push(`<col min="${ci + 1}" max="${ci + 1}" width="${Math.min(60, Math.max(8, w * 1.6 + 2))}" customWidth="1"/>`);
@@ -63,7 +69,7 @@ const sheetXml = (rows, opt = {}) => {
   const valList = (opt.validations || []).filter((v) => v && v.list && v.to >= v.from);
   // 说明格加内部超链接：点它跳到第一条批注（Excel 里 Ctrl+单击）
   const linkXml = opt.noteLink
-    ? `<hyperlinks><hyperlink ref="${colName(nCol)}1" location="A2" display="跳到第一条批注"/></hyperlinks>`
+    ? `<hyperlinks><hyperlink ref="${colName(nCol + 1)}1" location="A2" display="跳到第一条批注"/></hyperlinks>`
     : '';
   const valXml = valList.length
     ? `<dataValidations count="${valList.length}">` +
@@ -97,12 +103,12 @@ const sheetXml = (rows, opt = {}) => {
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
     '<sheetViews><sheetView workbookViewId="0">' +
-    '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' +
-    '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/>' +
+    (header ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' +
+    '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/>' : '') +
     '</sheetView></sheetViews>' +
     (widths.length ? `<cols>${widths.join('')}</cols>` : '') +
     `<sheetData>${body}</sheetData>` +
-    (nCol && rows.length > 1 ? `<autoFilter ref="A1:${colName(nCol - 1)}${rows.length}"/>` : '') +
+    (header && nCol && rows.length > 1 ? `<autoFilter ref="A1:${colName(nCol - 1)}${rows.length}"/>` : '') +
     cfXml +
     valXml +
     linkXml +
@@ -173,7 +179,7 @@ export async function tablesToXlsx(pages, pageNos = null, opts = {}) {
   const sheets = [];
   pages.forEach((tables, pi) => {
     const pno = pageNos ? pageNos[pi] : pi + 1;
-    tables.forEach((t, ti) => sheets.push({ name: safeName(`P${pno}-表${ti + 1}`), rows: t.rows }));
+    tables.forEach((t, ti) => sheets.push({ name: safeName(t.name || `P${pno}-表${t.number ?? ti + 1}`), rows: t.rows }));
   });
   if (!sheets.length) sheets.push({ name: 'Sheet1', rows: [['没有找到表格']] });
   // 额外工作表（如“体检”），排在页面表格之后，不影响 sheet 0 的图片/样式下标
@@ -263,7 +269,7 @@ export async function tablesToXlsx(pages, pageNos = null, opts = {}) {
     }
     const vs = (opts.validations || []).filter((v) => v && v.sheet === i);
     const cfs = (opts.cf || []).filter((cf) => cf && cf.sheet === i);
-    zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(sh.rows, { rowH, drawing: !!list, rowStyle: rs, cellStyle: cs, validations: vs, cf: cfs, note: opts.note || '', noteLink: !!opts.note }));
+    zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(sh.rows, { text:opts.text, header:opts.header, rowH, drawing: !!list, rowStyle: rs, cellStyle: cs, validations: vs, cf: cfs, note: opts.note || '', noteLink: !!opts.note }));
     if (!list) return;
     zip.file(
       `xl/worksheets/_rels/sheet${i + 1}.xml.rels`,

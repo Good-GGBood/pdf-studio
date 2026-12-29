@@ -257,10 +257,22 @@ def raster(p):
       return cv.width > cv.height && !document.querySelector('#stage').hasAttribute('aria-busy')
     }""")
     set_option(p, "#img2zip-range", "1")
-    with ZipFile(save(p, "#btn-2img", "turned.zip")) as z:
+    # Trigger both downloads in the same browser task as a real fit redraw.
+    # The document is unchanged; the export must wait instead of dropping the click.
+    def during_fit(fit, button, name):
+        with p.expect_download(timeout=45000) as dl:
+            assert p.evaluate("""([fit,button])=>{
+                document.querySelector(fit).click();
+                const busy=document.querySelector('#stage').hasAttribute('aria-busy');
+                document.querySelector(button).click();
+                return busy;
+            }""", [fit,button])
+        dl.value.save_as(OUT / name)
+        return OUT / name
+    with ZipFile(during_fit("#btn-fit", "#btn-2img", "turned.zip")) as z:
         images = [n for n in z.namelist() if n.endswith(".png")]
         assert len(images) == 1 and unpack(">II", z.read(images[0])[16:24]) == (1684,1190)
-    strip = save(p, "#btn-longimg", "strip.png")
+    strip = during_fit("#btn-fit-page", "#btn-longimg", "strip.png")
     assert unpack(">II", strip.read_bytes()[16:24]) == (1684,4582)
     g("#tab-protect").click()
     g("#ribbon-protect .office-details").filter(has_text="关键词遮盖").click()
@@ -478,10 +490,165 @@ def bookmarks(p):
     expect(g(".bm-more").first).to_be_focused()
 
 
+def office(p):
+    """Synthetic inventory: two grids on page 1, one on page 2, none on page 3."""
+    from xml.etree import ElementTree as xml
+    sample = """import { PDFDocument,StandardFonts } from '@cantoo/pdf-lib';
+import { writeFileSync } from 'node:fs';
+const pdf=await PDFDocument.create();
+const font=await pdf.embedFont(StandardFonts.Helvetica);
+for (let n=1;n<=3;n++){
+ const page=pdf.addPage([595,842]);
+ page.drawText('Inventory 2026  /  '+n,{x:42,y:786,font,size:18});
+ if(n===3) continue;
+ for(const i of n===1?[0,1]:[0]){
+   const rows=[['Product','Reference','Amount','Depot'],['Monitor','123456789012345678','2299.50','South'],['Charger','000712','-30.25','West'],['Cable','P'+n+'T'+(i+1),'15','=1+2']];
+   rows.forEach((row,r)=>row.forEach((v,c)=>page.drawText(v,{x:[42,172,365,480][c],y:730-26*r-235*i,size:12,font})));
+ }
+}
+writeFileSync('.test-artifacts/table-inventory.pdf',await pdf.save());"""
+    subprocess.run(["node", "--input-type=module", "-e", sample], check=True)
+    load(p, OUT / "table-inventory.pdf")
+    g = p.locator
+    p.evaluate("""Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+        writeText:async text=>{window.tableClipboard=text}
+    }})""")
+    g("#tab-convert").click()
+    g('[data-command="btn-xlsx"]').click()
+    expect(g("#tx-scan")).to_have_text("3 页 · 3 张表")
+    expect(g("#tx-data tbody tr")).to_have_count(3)
+    expect(g("#tx-list button")).to_have_count(3)
+    g("#tx-pages").fill("1,99")
+    expect(g("#tx-save")).to_be_disabled()
+    expect(g("#tx-status")).to_contain_text("超出")
+    g("#tx-rows").fill("2,bad")
+    expect(g("#tx-status")).to_contain_text("超出")
+    g("#tx-pages").fill("3")
+    expect(g("#tx-data")).to_contain_text("未找到")
+    g("#tx-pages").fill("2")
+    g("#tx-pages").fill("1-2")
+    expect(g("#tx-status")).to_contain_text("行号")
+    expect(g("#tx-save")).to_be_disabled()
+    g("#tx-rows").fill("2-3")
+    expect(g("#tx-header")).to_be_disabled()
+    expect(g("#tx-data th")).to_have_count(0)
+    g("#tx-rows").fill("1,3-4")
+    g("#tx-cols").fill("2,7")
+    expect(g("#tx-save")).to_be_disabled()
+    expect(g("#tx-status")).to_contain_text("列号")
+    g("#tx-cols").fill("2,1")
+    expect(g("#tx-data th")).to_have_text(["Reference", "Product"])
+    g("#tx-list button").last.click()
+    g("#tx-copy").click()
+    assert p.evaluate("window.tableClipboard") == "Reference\tProduct\r\n000712\tCharger\r\nP2T1\tCable"
+    g("#tx-reset").click()
+    g("#tx-merge").check()
+    expect(g("#tx-data tbody tr")).to_have_count(9)
+    expect(g("#tx-size")).to_have_text("10 行 × 6 列")
+    path = save(p, "#tx-save", "inventory.xlsx")
+    with ZipFile(path) as z:
+        for entry in z.namelist():
+            if entry.endswith(".xml"):
+                xml.fromstring(z.read(entry))
+        sheet = xml.fromstring(z.read("xl/worksheets/sheet1.xml"))
+        cells = {el.get("r"): el for el in sheet.findall(".//{*}c")}
+        assert cells["D2"].get("t") == "inlineStr" and "".join(cells["D2"].itertext()) == "123456789012345678"
+        assert "".join(cells["D3"].itertext()) == "000712"
+        assert cells["E3"].find("{*}v").text == "-30.25"
+        assert "".join(cells["A10"].itertext()) == "2"
+        assert "".join(cells["D10"].itertext()) == "P2T1"
+        assert not sheet.findall(".//{*}f")
+    g('[data-command="btn-table"]').click()
+    expect(g("#tx-save")).to_be_enabled()
+    g("#tx-list input").first.uncheck()
+    g("#tx-format").select_option("zip")
+    g("#tx-sep").select_option(";")
+    g("#tx-source").uncheck()
+    path = save(p, "#tx-save", "inventory.zip")
+    with ZipFile(path) as z:
+        assert set(z.namelist()) == {"P1-表2.csv", "P2-表1.csv"}
+        csv = z.read("P1-表2.csv").decode("utf-8-sig")
+        assert csv.startswith("Product;Reference;Amount;Depot\r\n") and "Cable;P1T2;15;'=1+2" in csv
+    g('[data-command="btn-table"]').click()
+    g('.table-dialog [data-pick="current"]').click()
+    expect(g("#tx-save")).to_be_enabled()
+    g("#tx-all").uncheck()
+    expect(g("#tx-save")).to_be_disabled()
+    g("#tx-list input").last.check()
+    csv = save(p, "#tx-save", "inventory.csv").read_text(encoding="utf-8-sig")
+    assert "第 1 页 · 表格 2" in csv and "P1T2" in csv and "P1T1" not in csv and "P2T1" not in csv
+
+    g('#ribbon-convert .office-details[aria-controls="tool-panel"]').click()
+    g("#btn-table").click()
+    expect(g(".table-dialog")).to_be_visible()
+    g("#tx-pages").press("Escape")
+    expect(g(".table-dialog")).to_have_count(0)
+    expect(g("#docx-range")).to_be_visible()
+    g("#docx-range").fill("2,99")
+    expect(g("#word-count")).to_contain_text("超出")
+    g("#docx-range").fill("2")
+    expect(g("#word-count")).to_contain_text("1 / 3")
+    path = save(p, "#btn-docx", "inventory.docx")
+    with ZipFile(path) as z:
+        doc = xml.fromstring(z.read("word/document.xml"))
+        content = "".join(doc.itertext())
+        assert len(doc.findall(".//{*}tbl")) == 1 and "P2T1" in content and "P1T1" not in content
+    run(p, "#btn-theme")
+    p.set_viewport_size({"width":320,"height":720})
+    run(p, '[data-command="btn-table"]')
+    expect(g("#tx-save")).to_be_enabled()
+    assert g(".tx-body").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    g("#tx-pages").press("Escape")
+    expect(g(".table-dialog")).to_have_count(0)
+    run(p, '#ribbon-convert .office-details[aria-controls="tool-panel"]')
+    expect(g("#word-settings")).to_be_visible()
+    for details in g("#word-settings details").all():
+        details.locator("summary").click()
+    assert g("#tool-panel").evaluate("el=>el.scrollWidth<=el.clientWidth")
+    for field in ("#docx-scan-q", "#docx-clean-str", "#docx-thead-color", "#docx-pn-fmt"):
+        assert g(field).bounding_box()["width"] >= 60, field
+    g("#opt-docx-img").uncheck()
+    g("#btn-scan-preset").click()
+    expect(g("#opt-docx-img")).to_be_checked()
+
+
+def header_footer(p):
+    load(p)
+    g = p.locator
+    set_option(p, "#opt-precheck", False)
+    set_option(p, "#hf-pos", "both")
+    set_option(p, "#hf-range", "1,99")
+    run(p, "#btn-hf")
+    expect(g("#toast")).to_contain_text("超出")
+    expect(g("#dialog")).to_be_hidden()
+    set_option(p, "#hf-range", "2")
+    set_option(p, "#hf-parity", "odd")
+    run(p, "#btn-hf")
+    expect(g("#toast")).to_contain_text("没有交集")
+    set_option(p, "#hf-parity", "all")
+    run(p, "#btn-hf")
+    g("#dialog-input").fill("MUSTNOTAPPLY")
+    g("#dialog-ok").click()
+    expect(g("#dialog-title")).to_have_text("页脚文字")
+    g("#dialog-cancel").click()
+    result = read_pdf(save(p, "#btn-quick-export", "headers-cancel.pdf"))
+    assert all("MUSTNOTAPPLY" not in page["text"] for page in result)
+    expect(g("#btn-quick-export")).to_be_enabled()
+    run(p, "#btn-hf")
+    g("#dialog-input").fill("HEAD-{n}")
+    g("#dialog-ok").click()
+    g("#dialog-input").fill("END-{total}")
+    g("#dialog-ok").click()
+    expect(g("#toast")).to_contain_text("页眉页脚已应用", timeout=20000)
+    result = read_pdf(save(p, "#btn-quick-export", "headers-only-second.pdf"))
+    assert ["HEAD-2" in page["text"] for page in result] == [False, True, False]
+    assert ["END-3" in page["text"] for page in result] == [False, True, False]
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL") or None)
-        for case in (review, review_pagination, ranges, summary, raster, scan_and_ocr, bookmarks):
+        for case in (review, review_pagination, ranges, summary, raster, scan_and_ocr, bookmarks, office, header_footer):
             errors = []
             p = browser.new_page(viewport={"width":1380, "height":860}, reduced_motion="reduce")
             p.set_default_timeout(16000)

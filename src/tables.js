@@ -89,6 +89,10 @@ export function detectTables(items) {
     cur = [];
   };
   for (const row of raw) {
+    // A wide band of whitespace also separates tables when no text
+    // appears between them (e.g. two independent grids on one page).
+    const prev = cur.at(-1);
+    if (prev && row.top - prev.bottom > Math.max(40,3*(prev.bottom-prev.top),3*(row.bottom-row.top))) flush();
     if (row.cells.length >= 2) cur.push(row);
     else flush();
   }
@@ -159,8 +163,11 @@ export function detectTables(items) {
 
 /* 分隔符可以是逗号/分号/制表符：字段里出现分隔符、引号或换行就加引号转义 */
 const q = (s, sep = ',') => {
-  const v = String(s ?? '');
-  return v.includes('"') || v.includes('\n') || v.includes(sep) ? `"${v.replace(/"/g, '""')}"` : v;
+  const raw = String(s ?? '');
+  // CSV quoting alone does not make a leading formula literal. Keep
+  // signed decimal data usable for calculations.
+  const v = /^\s*[=+@-]/.test(raw) && !/^[+-]?\d+(?:\.\d+)?$/.test(raw.trim()) ? "'" + raw : raw;
+  return v.includes('"') || /[\r\n]/.test(v) || v.includes(sep) ? `"${v.replace(/"/g, '""')}"` : v;
 };
 
 /* pages: 每页的表格数组；pageNos: 与 pages 对应的真实页码（不传就按 1..n 标） */
@@ -185,15 +192,15 @@ export function tablesToCsv(pages, pageNos = null, sep = ',', cols = null, range
 }
 
 /* 每张表单独一个 CSV，返回 [{ name, csv }]，用于打包 ZIP */
-export function tablesToCsvFiles(pages, pageNos = null, sep = ',', cols = null, range = null) {
+export function tablesToCsvFiles(pages, pageNos = null, sep = ',', cols = null, range = null, source = true) {
   const files = [];
   pages.forEach((tables, pi) => {
     const pno = pageNos ? pageNos[pi] : pi + 1;
     tables.forEach((t, ti) => {
       const rows = pickRows(t.rows.map((r) => pickCols(r, cols)), range);
-      const lines = [`# 第 ${pno} 页 · 表格 ${ti + 1}（${rows.length} 行 × ${(rows[0] || []).length} 列）`];
+      const lines = source ? [`# 第 ${pno} 页 · 表格 ${t.number ?? ti + 1}（${rows.length} 行 × ${(rows[0] || []).length} 列）`] : [];
       rows.forEach((r) => lines.push(r.map((c) => q(c, sep)).join(sep)));
-      files.push({ name: `P${pno}-表${ti + 1}.csv`, csv: lines.join('\r\n') + '\r\n' });
+      files.push({ name: `P${pno}-表${t.number ?? ti + 1}.csv`, csv: lines.join('\r\n') + '\r\n' });
     });
   });
   return files;

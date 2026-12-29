@@ -29,7 +29,9 @@ import * as D from './store.js';
 import { buildDraftMeta, planDraftRestore } from './draft-state.js';
 import { headingsFromPages } from './outline-gen.js';
 import { groupLines, buildDocx, pageBlocks, stripMargins } from './docx.js';
-import { detectTables, tablesToCsv, tableToText } from './tables.js';
+import { detectTables, tableToText } from './tables.js';
+import { openTableDialog } from './table-dialog.js';
+import './word-settings.css';
 const loadZip = () => import('jszip').then((m) => m.default);
 import { $, $$, toast, download, baseName, parseRange, parseRangeEx, rangeBrief, indentText, dialog, confirmDialog, clamp } from './util.js';
 import { PDFDocument } from '@cantoo/pdf-lib';
@@ -326,6 +328,9 @@ function releasePdfCache() {
   $('#desk-saved').hidden = true;
   // This path is only for whole-document replacement, not appending pages.
   documentRevision++;
+  $('#docx-range').value = '';
+  $('#hf-range').value = '';
+  wordPageCount = -1;
   changeRevision++;
   clearTimeout(saveTimer);
   resetDocumentSearch();
@@ -5487,9 +5492,13 @@ $('#btn-insert-img').addEventListener('click', () => {
 
 /* ================= 文档级工具（WPS 对应功能） ================= */
 /** 用给定字节整体替换当前文档 */
-async function setDocument(bytes, name) {
+async function setDocument(bytes, name, stillCurrent = null) {
   const id = `d${++docSeq}`;
   const pdf = await V.openDocument(bytes);
+  if (stillCurrent && !stillCurrent()) {
+    await V.disposeDocument(pdf);
+    throw new Error('文档有新改动，未替换当前内容，请重试。');
+  }
   releasePdfCache();
   S.docs.clear();
   S.docs.set(id, { bytes, name });
@@ -5565,8 +5574,10 @@ function parityIdx() {
 
 /* 烘焙当前文档 → 交给 fn 变换 → 用结果替换当前文档（名字默认沿用，可覆盖） */
 async function bakeAndSet(fn, name = null, opts = undefined) {
+  const revision = documentRevision, stamp = changeRevision;
+  const stillCurrent = () => revision === documentRevision && stamp === changeRevision;
   const out = await fn(await bakePdf(opts));
-  await setDocument(out, name || currentName());
+  await setDocument(out, name || currentName(), stillCurrent);
   return out;
 }
 
@@ -5596,24 +5607,37 @@ $('#btn-img2pdf').addEventListener('click', () => {
 $('#btn-hf').addEventListener('click', async () => {
   if (!needDoc()) return;
   const pos = $('#hf-pos').value;
+  const parity = $('#hf-parity').value;
+  const revision = documentRevision, total = S.pages.length;
+  let picked;
+  try {
+    picked = checkedPages($('#hf-range').value,total,'页眉页脚范围')
+      .filter(i=>parity==='all' || i%2 === (parity==='odd' ? 0 : 1));
+    if (!picked.length) throw new Error('页眉页脚范围与奇偶页条件没有交集，请修改设置。');
+  } catch (e) { return toast(e.message,'warn'); }
   let header = '';
   let footer = '';
-  if (pos !== 'footer') header = (await dialog({ title: '页眉文字', sub: '显示在每页顶部（留空则不加）；可用 {n} 页码、{total} 总页数', value: '' })) || '';
-  if (pos !== 'header') footer = (await dialog({ title: '页脚文字', sub: '显示在每页底部，可用 {n} 表示页码、{total} 总页数（留空则不加）', value: '' })) || '';
-  if (!header && !footer) return;
+  const hint = '将应用到 ' + picked.length + ' 页；{n} 表示原页码，{total} 表示总页数。';
+  if (pos !== 'footer') {
+    header = await dialog({title:'页眉文字',sub:hint,value:''});
+    if (header == null) return;
+  }
+  if (pos !== 'header') {
+    footer = await dialog({title:'页脚文字',sub:hint,value:''});
+    if (footer == null) return;
+  }
+  if (!header.trim() && !footer.trim()) return;
+  if (revision !== documentRevision || total !== S.pages.length) return toast('文档已改变，请重新设置。','warn');
   try {
     const align = $('#hf-align')?.value || 'center';
-    const parity = $('#hf-parity')?.value || 'all';
     const size = Math.max(6, Math.min(24, +($('#hf-size')?.value || 10) || 10));
     const color = $('#hf-color')?.value || '#6b7280';
-    const rngTxt = ($('#hf-range')?.value || '').trim();
-    const picked = rngTxt ? parseRange(rngTxt, S.pages.length) : null;
-    const range = picked && picked.length && picked.length < S.pages.length ? picked : null;
-    await bakeAndSet((b) => T.headerFooter(b, { header, footer, size, color, align, parity, range }), null, { watermark: false, pageno: false });
+    const range = picked.length < total ? picked : null;
+    await bakeAndSet((b) => T.headerFooter(b, { header, footer, size, color, align, range }), null, { watermark: false, pageno: false });
     const bits = [];
     if (align !== 'center') bits.push(align === 'left' ? '靠左' : '靠右');
     if (parity !== 'all') bits.push(parity === 'odd' ? '只奇数页' : '只偶数页');
-    if (range) bits.push(`第 ${range[0] + 1}-${range[range.length - 1] + 1} 页`);
+    if (range) bits.push('共 ' + picked.length + ' 页');
     toast(`页眉页脚已应用${bits.length ? `（${bits.join(' · ')}）` : ''}`, 'ok');
   } catch (e) { fail(e); }
 });
@@ -5785,7 +5809,10 @@ $('#btn-shrink').addEventListener('click', async () => {
 /* ---------- 整份转图片（zip） ---------- */
 $('#btn-2img').addEventListener('click', async () => {
   if (!needDoc()) return;
+  const revision = documentRevision;
+  $('#btn-2img').disabled = true;
   try {
+    await waitForPageRender(revision);
     const mime = $('#img2zip-fmt').value;
     const scale = +$('#img2zip-scale').value || 2;
     const byDoc = $('#img2zip-folder').checked;
@@ -5793,9 +5820,15 @@ $('#btn-2img').addEventListener('click', async () => {
     const rngIdx = rngRaw ? checkedPages(rngRaw,S.pages.length,'图片导出范围') : null;
     if (rngIdx && !rngIdx.length) return toast('范围「' + rngRaw + '」里没有可导出的页', 'warn');
     const picked = rngIdx ? rngIdx.map((i) => S.pages[i]) : null;
-    const imgs = await pagesToImages(await bakePdf(picked ? { subset: picked } : {}), { scale, mime, quality: 0.92 });
+    const before = S.pages.slice();
+    const current = () => revision === documentRevision && before.length === S.pages.length &&
+      before.every((page,i)=>page===S.pages[i]);
+    const baked = await bakePdf(picked ? { subset: picked } : {});
+    if (!current()) return toast('文档已改变，图片导出已取消。','warn');
+    const imgs = await pagesToImages(baked, { scale, mime, quality: 0.92 });
     const JSZip = await loadZip();
     const zip = new JSZip();
+    if (!current()) return toast('文档已改变，图片导出已取消。','warn');
     const stem = baseName(currentName(), '');
     const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
     const pad = Math.max(2, String(imgs.length).length);
@@ -5811,11 +5844,12 @@ $('#btn-2img').addEventListener('click', async () => {
       zip.file(`${dir}${stem}-${page}.${ext}`, im.bytes);
     });
     const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+    if (!current()) return toast('文档已改变，图片导出已取消。','warn');
     download(blob, `${stem}-${ext}.zip`);
     toast(`已导出 ${imgs.length} 张 ${ext.toUpperCase()}（${scale}x${rngIdx ? ' · 范围 ' + rngRaw : ''}）`, 'ok');
   } catch (e) {
     fail(e);
-  }
+  } finally { $('#btn-2img').disabled = false; }
 });
 
 /* ---------- 提取文字 ---------- */
@@ -5996,16 +6030,6 @@ function textColorAt(cv, line) {
   return [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 
-/* 「2」「2-5」 → [2,2] / [2,5]；留空或写错返回 null（=全部行） */
-function parseRowRange(text) {
-  const t = String(text || '').trim();
-  const one = /^(\d+)$/.exec(t);
-  if (one) return [+one[1], +one[1]];
-  const two = /^(\d+)\s*-\s*(\d+)$/.exec(t);
-  if (two) return [Math.min(+two[1], +two[2]), Math.max(+two[1], +two[2])];
-  return null;
-}
-
 /* ---------- 导出预设：打印 / 投稿 / 存档 ---------- */
 const PRESET_BTNS = [
   ['#preset-print', 'print'],
@@ -6092,9 +6116,41 @@ for (const [id, key] of [['#preset-print', 'print'], ['#preset-submit', 'submit'
 }
 
 /* ---------- 转 Word / 提取表格 ---------- */
+function wordScope() {
+  const input = $('#docx-range'), info = $('#word-count');
+  if (!S.pages.length) { info.textContent=''; return; }
+  try {
+    const ids = checkedPages(input.value,S.pages.length,'Word 页码');
+    input.setAttribute('aria-invalid','false');
+    info.textContent = '将转换 ' + ids.length + ' / ' + S.pages.length + ' 页';
+  } catch (error) {
+    input.setAttribute('aria-invalid','true');
+    info.textContent = error.message;
+  }
+}
+$('#docx-range').addEventListener('input',wordScope);
+$('#word-current').onclick = () => { $('#docx-range').value = String(S.cur+1); wordScope(); };
+$('#word-all').onclick = () => { $('#docx-range').value = ''; wordScope(); };
+let wordPageCount = -1;
+new MutationObserver(() => {
+  if (wordPageCount !== S.pages.length) {
+    wordPageCount = S.pages.length;
+    wordScope();
+  }
+}).observe($('#page-count'),{childList:true});
+
 $('#btn-docx').addEventListener('click', async () => {
   if (!needDoc()) return;
   try {
+    const selected = checkedPages($('#docx-range').value,S.pages.length,'Word 页码');
+    if (!$('#docx-pn-start').checkValidity() || !$('#docx-pn-start').value) {
+      return toast('Word 起始编号应为 1–9999 的整数。','warn');
+    }
+    const revision = documentRevision, length = S.pages.length;
+    const guard = () => {
+      if (revision !== documentRevision || length !== S.pages.length) throw new Error('文档已改变，请重新转换。');
+    };
+    $('#btn-docx').disabled = true;
     toast('正在整理文字…');
     const pages = [];
     let nTab = 0;
@@ -6130,7 +6186,8 @@ $('#btn-docx').addEventListener('click', async () => {
   const firstIndent = $('#opt-docx-indent') ? $('#opt-docx-indent').checked : false;
     let pageSize = null;
     const skewDegs = [];
-    for (let i = 0; i < S.pages.length; i++) {
+    for (const i of selected) {
+      guard();
       const spec = S.pages[i];
       const pdf = await getPdf(spec.docId);
       const page = await pdf.getPage(spec.index + 1);
@@ -6172,7 +6229,7 @@ $('#btn-docx').addEventListener('click', async () => {
             width: base.width,
             height: Math.round(base.width * (out.height / out.width) * 10) / 10,
             caption: imgCap
-              ? imgCapFmt.replace(/\{name\}/g, currentName().replace(/\.pdf$/i, '')).replace(/\{page\}/g, spec.index + 1).replace(/\{total\}/g, S.pages.length).replace(/\{deg\}/g, pageDeg ? ` · 已纠偏 ${Math.abs(pageDeg).toFixed(1)}°` : '')
+              ? imgCapFmt.replace(/\{name\}/g, currentName().replace(/\.pdf$/i, '')).replace(/\{page\}/g, i + 1).replace(/\{total\}/g, length).replace(/\{deg\}/g, pageDeg ? ` · 已纠偏 ${Math.abs(pageDeg).toFixed(1)}°` : '')
               : ''
           }];
           nScan++;
@@ -6197,6 +6254,7 @@ $('#btn-docx').addEventListener('click', async () => {
     const kept = stripMargins(raw.map((r) => r.lines), raw.map((r) => r.height));
     for (let i = 0; i < raw.length; i++) pages.push(pageBlocks(kept.pages[i], raw[i].tables, raw[i].imgs, { thead, cols }));
     const blob = await buildDocx(pages, { pageSize, header: kept.header, footer: kept.footer, pnStyle, pnStart, hfSize, hfColor, hfRule, pnFmt, firstIndent, theadFill, colMode, zebra, theadColor, zebraColor, compact: tableCompact, rowH });
+    guard();
     download(blob, baseName(currentName(), '.docx'));
     const n = pages.reduce((sum, blocks) => sum + blocks.filter((b) => b.type === 'p').length, 0);
     toast(
@@ -6204,96 +6262,27 @@ $('#btn-docx').addEventListener('click', async () => {
       'ok'
     );
   } catch (e) { fail(e); }
+  finally { $('#btn-docx').disabled = false; }
 });
 
-$('#btn-table').addEventListener('click', async () => {
+function openTables(format) {
   if (!needDoc()) return;
-  try {
-    const rng = await dialog({
-      title: '导出哪些页的表格',
-      sub: `共 ${S.pages.length} 页。留空=全部页；也可以写 2-5 或 1,3`,
-      value: ''
-    });
-    if (rng === null) return;
-    const sep = ($('#csv-sep') && $('#csv-sep').value) || ',';
-    const colsRaw = (($('#csv-cols') && $('#csv-cols').value) || '').trim();
-    const keepCols = colsRaw ? colsRaw.split(/[,，\s]+/).map(Number).filter((n) => n >= 1) : null;
-    const keepRows = parseRowRange(($('#csv-rows') && $('#csv-rows').value) || '');
-    const split = /分开|单独|每表|split/i.test(rng);
-    const picked = parseRange(rng.replace(/分开|单独|每表|split/gi, ''), S.pages.length);
-    toast('正在找表格…');
-    const pages = S.pages.map(() => []);
-    for (const i of picked) {
-      const spec = S.pages[i];
+  const revision = documentRevision, pages = S.pages.slice();
+  openTableDialog({
+    format, count:pages.length, current:S.cur, name:currentName(),
+    selected:[...S.thumbSel].sort((a,b)=>a-b),
+    valid:() => revision === documentRevision && pages.length === S.pages.length,
+    extract:async i => {
+      const spec = pages[i];
       const pdf = await getPdf(spec.docId);
-      const page = await pdf.getPage(spec.index + 1);
-      const base = page.getViewport({ scale: 1, rotation: normRot(page.rotate + (spec.extraRot || 0)) });
-      pages[i] = detectTables(await V.textItems(page, base));
+      const page = await pdf.getPage(spec.index+1);
+      const base = page.getViewport({scale:1,rotation:normRot(page.rotate+(spec.extraRot || 0))});
+      return detectTables(await V.textItems(page,base));
     }
-    const total = pages.reduce((sum, ts) => sum + ts.length, 0);
-    if (!total) {
-      toast('这几页没找到像表格的内容（需要文字层，且至少 3 行对齐）');
-      return;
-    }
-    if (split) {
-      const { tablesToCsvFiles } = await import('./tables.js');
-      const files = tablesToCsvFiles(pages, null, sep, keepCols, keepRows);
-      const JSZip = (await import('jszip')).default;
-      const zip = new JSZip();
-      files.forEach((f) => zip.file(f.name, '\ufeff' + f.csv));
-      const blob = await zip.generateAsync({ type: 'blob' });
-      download(blob, baseName(currentName(), '-表格.zip'));
-      toast(`已提取 ${total} 张表格，打包成 ${files.length} 个 CSV`, 'ok');
-      return;
-    }
-    const csv = '\ufeff' + tablesToCsv(pages, null, sep, keepCols, keepRows);
-    download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), baseName(currentName(), '-表格.csv'));
-    toast(`已提取 ${total} 张表格（CSV，Excel 可直接打开）`, 'ok');
-  } catch (e) { fail(e); }
-});
-
-/* 表格导出成真正的 xlsx：每张表格一个工作表，数字保持数字，列宽自适应 */
-$('#btn-xlsx').addEventListener('click', async () => {
-  if (!needDoc()) return;
-  try {
-    const rng = await dialog({
-      title: '导出哪些页的表格（Excel）',
-      sub: `共 ${S.pages.length} 页。留空=全部页；也可以写 2-5 或 1,3`,
-      value: ''
-    });
-    if (rng === null) return;
-    const colsRaw = (($('#csv-cols') && $('#csv-cols').value) || '').trim();
-    const keepCols = colsRaw ? colsRaw.split(/[,，\s]+/).map(Number).filter((n) => n >= 1) : null;
-    const keepRows = parseRowRange(($('#csv-rows') && $('#csv-rows').value) || '');
-    const picked = parseRange(rng, S.pages.length);
-    toast('正在找表格…');
-    const pages = S.pages.map(() => []);
-    for (const i of picked) {
-      const spec = S.pages[i];
-      const pdf = await getPdf(spec.docId);
-      const page = await pdf.getPage(spec.index + 1);
-      const base = page.getViewport({ scale: 1, rotation: normRot(page.rotate + (spec.extraRot || 0)) });
-      pages[i] = detectTables(await V.textItems(page, base));
-    }
-    const total = pages.reduce((sum, ts) => sum + ts.length, 0);
-    if (!total) {
-      toast('这几页没找到像表格的内容（需要文字层，且至少 3 行对齐）');
-      return;
-    }
-    // 列/行筛选在这里统一做，xlsx 只负责排版
-    const filtered = pages.map((ts) =>
-      ts.map((t) => {
-        let rows = keepCols && keepCols.length ? t.rows.map((r) => keepCols.map((ci) => r[ci - 1] ?? '')) : t.rows;
-        if (keepRows) rows = rows.slice(Math.max(0, keepRows[0] - 1), Math.max(0, keepRows[1]));
-        return { ...t, rows };
-      })
-    );
-    const { tablesToXlsx } = await import('./xlsx.js');
-    const blob = await tablesToXlsx(filtered, null);
-    download(blob, baseName(currentName(), '-表格.xlsx'));
-    toast(`已导出 ${total} 张表格到 Excel（每表一个工作表）`, 'ok');
-  } catch (e) { fail(e); }
-});
+  });
+}
+$('#btn-table').addEventListener('click', () => openTables('csv'));
+$('#btn-xlsx').addEventListener('click', () => openTables('xlsx'));
 
 /* ---------- 文档属性 ---------- */
 async function copyPageText(idxs) {
@@ -7582,7 +7571,9 @@ $('#btn-longimg').addEventListener('click', async () => {
   const revision = documentRevision;
   let pdf;
   const out = document.createElement('canvas'), cv = document.createElement('canvas');
+  $('#btn-longimg').disabled = true;
   try {
+    await waitForPageRender(revision);
     pdf = await V.openDocument(await bakePdf());
     const sizes = [];
     for (let i = 1; i <= pdf.numPages; i++) {
@@ -7609,6 +7600,7 @@ $('#btn-longimg').addEventListener('click', async () => {
       (layout.scale < 2 ? '（已适当缩小）' : ''), 'ok');
   } catch (e) { fail(e, '生成失败'); }
   finally {
+    $('#btn-longimg').disabled = false;
     out.width = cv.width = 0;
     await V.disposeDocument(pdf);
   }
@@ -8792,10 +8784,10 @@ function annotBrief(m) {
 /* ---- 转换/导出面板的选项记忆（localStorage） ---- */
 const OPT_KEY = 'pdfs_convert_opts';
 const OPT_IDS = ['opt-docx-img', 'opt-docx-thead', 'opt-docx-color', 'opt-docx-indent', 'docx-scan-q',
-  'docx-scan-clean', 'docx-scan-gray', 'docx-scan-bw', 'docx-scan-trim', 'docx-scan-str',
+  'docx-scan-clean', 'docx-scan-gray', 'docx-scan-bw', 'docx-scan-trim', 'docx-clean-str', 'docx-img-cap',
   'docx-thead-fill', 'docx-zebra', 'docx-compact', 'docx-scan-deskew', 'docx-thead-color', 'docx-zebra-color', 'docx-rowh',
   'docx-pn-style', 'docx-pn-fmt', 'docx-pn-start', 'docx-hf-size', 'docx-hf-color', 'docx-hf-rule',
-  'docx-cols', 'docx-colw', 'csv-sep', 'csv-cols', 'csv-rows', 'img-fmt',
+  'docx-cols', 'docx-colw', 'img-fmt',
   'opt-shrink', 'opt-summary'];
 
 let resetConvertOpts = null;
@@ -11276,12 +11268,15 @@ initOptMemory();
 
 $('#btn-convert-reset').addEventListener('click', () => {
   resetConvertOpts?.();
+  $('#docx-img-cap-fmt').value = $('#docx-img-cap-fmt').defaultValue;
+  $('#docx-range').value = '';
+  wordScope();
   toast('转换选项已恢复默认', 'ok');
 });
 
 /* 扫描件一键增强：扫描 PDF 转 Word 常开的那一套，一次点齐 */
 $('#btn-scan-preset').addEventListener('click', () => {
-  const on = ['docx-scan-clean', 'docx-scan-gray', 'docx-scan-deskew', 'docx-scan-trim', 'docx-compact'];
+  const on = ['opt-docx-img', 'docx-scan-clean', 'docx-scan-gray', 'docx-scan-deskew', 'docx-scan-trim', 'docx-compact'];
   for (const id of on) {
     const el = document.getElementById(id);
     if (el && !el.checked) { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); }
