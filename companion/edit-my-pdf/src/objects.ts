@@ -57,8 +57,8 @@ export function removalFor(mark: { kind: Annotation["kind"]; role?: "text" | "gr
   }
   return {
     restores: false,
-    label: "Delete selection",
-    hint: "Removes this object from the page",
+    label: "删除所选对象",
+    hint: "将所选对象从页面移除",
     question: "Remove this object?",
     confirm: "移除",
   };
@@ -78,30 +78,30 @@ function firstWords(text: string, limit = 40): string | null {
 function describe(annotation: Annotation): Omit<ObjectRow, "id" | "number" | "page" | "changed" | "removal"> {
   switch (annotation.kind) {
     case "text":
-      return { title: "Text", detail: firstWords(annotation.text) ?? "Empty", icon: { kind: "text" } };
+      return { title: "文字", detail: firstWords(annotation.text) ?? "空白", icon: { kind: "text" } };
     case "ink":
-      return { title: `${brushById(annotation.brush ?? "pen").label} stroke`, detail: null, icon: { kind: "pencil" } };
+      return { title: `${brushById(annotation.brush ?? "pen").label}笔迹`, detail: null, icon: { kind: "pencil" } };
     case "line": {
       const id = shapeFromLine(annotation.head);
       return { title: SHAPE_LABEL[id], detail: null, icon: { kind: "shape", id } };
     }
     case "emoji":
       return {
-        title: "Emoji",
+        title: "表情",
         detail: EMOJI_NAMES.get(annotation.emoji) ?? null,
         icon: { kind: "picture", src: emojiSrc(annotation.emoji), wide: false },
       };
     case "signature":
-      return { title: annotation.imageName ? "图片" : "Signature", detail: annotation.imageName ?? null, icon: { kind: "picture", src: annotation.src, wide: true } };
+      return { title: annotation.imageName ? "图片" : "签名", detail: annotation.imageName ?? null, icon: { kind: "picture", src: annotation.src, wide: true } };
     case "patch":
       return annotation.role === "text"
-        ? { title: "Edited text", detail: firstWords(annotation.text), icon: { kind: "patch" } }
-        : { title: "Edited graphic", detail: null, icon: { kind: "graphic" } };
+        ? { title: "已修改文字", detail: firstWords(annotation.text), icon: { kind: "patch" } }
+        : { title: "已修改图形", detail: null, icon: { kind: "graphic" } };
     default:
       if (isBoxShape(annotation)) {
         return { title: SHAPE_LABEL[annotation.kind], detail: null, icon: { kind: "shape", id: annotation.kind } };
       }
-      return { title: "Mark", detail: null, icon: { kind: "graphic" } };
+      return { title: "标记", detail: null, icon: { kind: "graphic" } };
   }
 }
 

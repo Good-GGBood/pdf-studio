@@ -130,7 +130,7 @@ export function StatusBar({
           <ChevronUp />
         </StatusButton>
         <label className="page-field">
-          <span className="sr-only">Page</span>
+          <span className="sr-only">页码</span>
           <input
             className="page-field-input"
             type="text"
@@ -138,7 +138,7 @@ export function StatusBar({
             pattern="[0-9]*"
             style={{ width: `${digits + 1}ch` }}
             value={draft ?? String(pageNumber)}
-            aria-label={`Page ${pageNumber} of ${pageTotal}`}
+            aria-label={`第 ${pageNumber} 页，共 ${pageTotal} 页`}
             onFocus={(event) => {
               setDraft(String(pageNumber));
               event.currentTarget.select();
@@ -177,14 +177,14 @@ export function StatusBar({
         </StatusButton>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" className="zoom-value" aria-label={`Zoom ${percent}%, choose a zoom level`}>
+            <button type="button" className="zoom-value" aria-label={`缩放 ${percent}%，选择缩放比例`}>
               {percent}%
               <ChevronDown aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="end" className="w-48!">
             <DropdownMenuItem onSelect={() => onScale(1)}>
-              Actual size
+              实际大小
               <DropdownMenuShortcut>{shortcut("mod", "0")}</DropdownMenuShortcut>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onFit("page")}>适合整页</DropdownMenuItem>
@@ -208,7 +208,7 @@ export function StatusBar({
         </StatusButton>
         <Slider
           className="zoom-slider"
-          aria-label="Zoom"
+          aria-label="缩放"
           min={minZoom}
           max={maxZoom}
           step={0.05}

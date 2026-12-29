@@ -94,7 +94,7 @@ function Thumb({
       <button
         type="button"
         className="thumb-button"
-        aria-label={`Page ${index + 1}`}
+        aria-label={`第 ${index + 1} 页`}
         aria-current={current ? "page" : undefined}
         onClick={() => onGo(index)}
       >

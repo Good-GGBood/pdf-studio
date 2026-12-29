@@ -22,8 +22,8 @@ export type Brush = {
 export const BRUSHES: Brush[] = [
   {
     id: "pen",
-    label: "Pen",
-    detail: "Clean solid line",
+    label: "签字笔",
+    detail: "清晰实线",
     width: 2,
     opacity: 1,
     cap: "round",
@@ -31,8 +31,8 @@ export const BRUSHES: Brush[] = [
   },
   {
     id: "pencil",
-    label: "Pencil",
-    detail: "Light graphite stroke",
+    label: "铅笔",
+    detail: "浅色铅笔线",
     width: 1,
     opacity: 0.72,
     cap: "round",
@@ -40,8 +40,8 @@ export const BRUSHES: Brush[] = [
   },
   {
     id: "fountain",
-    label: "Fountain pen",
-    detail: "Smooth writing nib",
+    label: "钢笔",
+    detail: "流畅书写",
     width: 3,
     opacity: 0.92,
     cap: "round",
@@ -49,8 +49,8 @@ export const BRUSHES: Brush[] = [
   },
   {
     id: "marker",
-    label: "Marker",
-    detail: "Broad flat stroke",
+    label: "马克笔",
+    detail: "宽平笔触",
     width: 14,
     opacity: 0.88,
     cap: "square",
@@ -58,8 +58,8 @@ export const BRUSHES: Brush[] = [
   },
   {
     id: "highlighter",
-    label: "Highlighter",
-    detail: "Translucent wide stroke",
+    label: "荧光笔",
+    detail: "半透明宽笔触",
     width: 24,
     opacity: 0.35,
     cap: "square",
@@ -67,8 +67,8 @@ export const BRUSHES: Brush[] = [
   },
   {
     id: "brush",
-    label: "Brush",
-    detail: "Soft painted stroke",
+    label: "毛笔",
+    detail: "柔和笔触",
     width: 8,
     opacity: 0.75,
     cap: "round",
@@ -76,8 +76,8 @@ export const BRUSHES: Brush[] = [
   },
   {
     id: "crayon",
-    label: "Crayon",
-    detail: "Textured wax stroke",
+    label: "蜡笔",
+    detail: "颗粒质感",
     width: 10,
     opacity: 0.7,
     cap: "round",
@@ -86,9 +86,9 @@ export const BRUSHES: Brush[] = [
 ];
 
 export const DASHES: { id: string; label: string; dash: string | null }[] = [
-  { id: "solid", label: "Solid", dash: null },
-  { id: "dashed", label: "Dashed", dash: "10 8" },
-  { id: "dotted", label: "Dotted", dash: "1.5 6" },
+  { id: "solid", label: "实线", dash: null },
+  { id: "dashed", label: "虚线", dash: "10 8" },
+  { id: "dotted", label: "点线", dash: "1.5 6" },
 ];
 
 const BRUSH_IDS = new Set<string>(BRUSHES.map((brush) => brush.id));

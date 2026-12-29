@@ -39,13 +39,13 @@ export function ThemeSelect() {
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label={`Theme: ${theme}`}>
+            <Button variant="ghost" size="icon" aria-label={`主题：${OPTIONS.find((option) => option.id === theme)?.label}`}>
               <Current />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent side="bottom" sideOffset={8}>
-          Theme
+          主题
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-40!">

@@ -153,11 +153,11 @@ export function ObjectList({
   }
 
   return (
-    <ul ref={listRef} className="object-list" aria-label="Edits, in the order added">
+    <ul ref={listRef} className="object-list" aria-label="按添加顺序显示编辑记录">
       {objects.map((row) => {
         const selected = row.id === selectedId;
         const hot = row.id === hotId;
-        const name = `${row.number}, ${row.title}${row.detail ? `: ${row.detail}` : ""}${row.changed ? ", changed" : ""}, page ${row.page + 1}`;
+        const name = `${row.number}, ${row.title}${row.detail ? `: ${row.detail}` : ""}${row.changed ? "，已修改" : ""}，第 ${row.page + 1} 页`;
         return (
           <li
             key={row.id}
@@ -183,13 +183,13 @@ export function ObjectList({
               </span>
               <span className="object-text" aria-hidden="true">
                 <span className="object-title">
-                  {row.changed && <span className="object-change" title="Changed" />}
+                  {row.changed && <span className="object-change" title="已修改" />}
                   {row.title}
                 </span>
                 {row.detail && <span className="object-detail">{row.detail}</span>}
               </span>
               <span className="object-page" aria-hidden="true">
-                p.{row.page + 1}
+                第 {row.page + 1} 页
               </span>
             </button>
             <RemoveButton

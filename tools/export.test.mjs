@@ -89,6 +89,10 @@ const form = back.getForm();
 const fields = form.getFields().map((f) => f.getName());
 ok(fields.includes('buyer_name') && fields.includes('agree'), `表单域 ${JSON.stringify(fields)}`);
 
+for (const f of form.getFields()) {
+  ok(f.acroField.getWidgets().length === 2, f.getName() + ' 同名域在两页均有可填区域');
+}
+
 /* ---------- 内容校验（pdfjs 抽文字） ---------- */
 const doc = await pdfjs.getDocument({
   data: new Uint8Array(out),

@@ -19,9 +19,9 @@ const GROUPS = ["English", "Hindi"] as const;
 // How a saved tile is named for assistive technology: a typed signature by its name and style, an
 // uploaded image by its place in the list.
 function describe(item: SavedSignature, index: number): string {
-  if (item.text === undefined || item.font === undefined) return `saved signature ${index + 1}`;
+  if (item.text === undefined || item.font === undefined) return `已保存的签名 ${index + 1}`;
   const style = SIGNATURE_STYLES.find((candidate) => candidate.fontFamily === item.font);
-  return `saved signature "${item.text}" in ${style?.label ?? item.font}`;
+  return `已保存的签名 "${item.text}" in ${style?.label ?? item.font}`;
 }
 
 export function SignaturePanel({
@@ -70,7 +70,7 @@ export function SignaturePanel({
       const image = await renderSignature(trimmed, style.fontFamily);
       await placeAndKeep(image, { text: trimmed, font: style.fontFamily });
     } catch {
-      setError("Could not draw that signature");
+      setError("无法生成签名");
     } finally {
       setBusy(null);
     }
@@ -84,7 +84,7 @@ export function SignaturePanel({
       const image = await imageFileToPng(file);
       await placeAndKeep(image);
     } catch {
-      setError("Use a PNG, JPEG, or WebP image");
+      setError("请使用 PNG、JPEG 或 WebP 图片");
     } finally {
       setBusy(null);
     }
@@ -99,16 +99,16 @@ export function SignaturePanel({
   };
 
   return (
-    <aside className="tool-dock" aria-label="Signature options">
-      <PanelHead title="签名" detail="Type a name and pick a style, or upload an image">
+    <aside className="tool-dock" aria-label="签名选项">
+      <PanelHead title="签名" detail="输入姓名选择样式，或上传签名图片">
         <PanelClose label="关闭选项" onClick={onClose} />
       </PanelHead>
       <div className="dock-form">
         <Input
           value={name}
           onChange={(event) => setName(event.target.value)}
-          placeholder="Your name"
-          aria-label="Signature name"
+          placeholder="输入姓名"
+          aria-label="签名姓名"
           className="dock-field"
         />
         <Button
@@ -119,7 +119,7 @@ export function SignaturePanel({
           onClick={() => fileRef.current?.click()}
         >
           <Upload />
-          {busy === "upload" ? "Reading image…" : "Upload an image"}
+          {busy === "upload" ? "正在读取图片…" : "上传签名图片"}
         </Button>
         <input
           ref={fileRef}
@@ -141,17 +141,17 @@ export function SignaturePanel({
       <ScrollArea className="panel-scroll">
         <div className="panel-body">
           {saved.length > 0 && (
-            <PanelSection title="Saved">
+            <PanelSection title="已保存">
               <p className="saved-signature-note">
                 Signatures you have placed stay here, in this browser, for any document.
               </p>
-              <div className="saved-signature-list" role="list" aria-label="Saved signatures">
+              <div className="saved-signature-list" role="list" aria-label="已保存的签名">
                 {saved.map((item, index) => (
                   <div key={item.id} className="saved-signature" role="listitem">
                     <button
                       type="button"
                       className="saved-signature-place"
-                      aria-label={`Place ${describe(item, index)}`}
+                      aria-label={`插入${describe(item, index)}`}
                       disabled={busy !== null}
                       onClick={() => onPlace(item.src, item.width, item.height)}
                     >
@@ -162,7 +162,7 @@ export function SignaturePanel({
                         <button
                           type="button"
                           className="saved-signature-forget"
-                          aria-label={`Forget ${describe(item, index)}`}
+                          aria-label={`删除${describe(item, index)}`}
                           onClick={() => void forget(item.id)}
                         >
                           <X />
@@ -178,7 +178,7 @@ export function SignaturePanel({
             </PanelSection>
           )}
           {GROUPS.map((group) => (
-            <PanelSection key={group} title={group}>
+            <PanelSection key={group} title={group === "English" ? "英文字体" : "印地文字体"}>
               <div className="signature-list">
                 {SIGNATURE_STYLES.filter((style) => style.group === group).map((style) => (
                   <button

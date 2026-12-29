@@ -113,7 +113,7 @@ export function FormatBar({ state, anchor, bounds, onChange, onBegin, onEnd }: P
   );
 
   return createPortal(
-    <div ref={ref} className="format-bar" role="toolbar" aria-label="Text formatting" onMouseDown={holdFocus}>
+    <div ref={ref} className="format-bar" role="toolbar" aria-label="文字格式" onMouseDown={holdFocus}>
       {toggle("bold", "加粗", <Bold />)}
       {toggle("italic", "斜体", <Italic />)}
       {toggle("underline", "下划线", <Underline />)}
@@ -122,8 +122,8 @@ export function FormatBar({ state, anchor, bounds, onChange, onBegin, onEnd }: P
       <button
         type="button"
         className="format-bar-step"
-        aria-label="Smaller text"
-        title="Smaller"
+        aria-label="减小字号"
+        title="缩小"
         onMouseDown={keepFocus}
         onPointerDown={keepFocus}
         onClick={() => stepSize(-1)}
@@ -133,7 +133,7 @@ export function FormatBar({ state, anchor, bounds, onChange, onBegin, onEnd }: P
       <input
         type="number"
         className="format-bar-size"
-        aria-label="Text size"
+        aria-label="字号"
         min={MIN_SIZE}
         max={MAX_SIZE}
         step={0.5}
@@ -146,8 +146,8 @@ export function FormatBar({ state, anchor, bounds, onChange, onBegin, onEnd }: P
       <button
         type="button"
         className="format-bar-step"
-        aria-label="Larger text"
-        title="Larger"
+        aria-label="增大字号"
+        title="放大"
         onMouseDown={keepFocus}
         onPointerDown={keepFocus}
         onClick={() => stepSize(1)}
@@ -175,18 +175,18 @@ export function FormatBar({ state, anchor, bounds, onChange, onBegin, onEnd }: P
             onValueChange={(value) => {
               if (value === "left" || value === "center" || value === "right" || value === "justify") onChange({ align: value });
             }}
-            aria-label="Alignment"
+            aria-label="对齐方式"
           >
-            <ToggleGroupItem value="left" aria-label="Align left" title="Align left" onMouseDown={keepFocus} onPointerDown={keepFocus}>
+            <ToggleGroupItem value="left" aria-label="左对齐" title="左对齐" onMouseDown={keepFocus} onPointerDown={keepFocus}>
               <AlignLeft />
             </ToggleGroupItem>
-            <ToggleGroupItem value="center" aria-label="Align center" title="Align center" onMouseDown={keepFocus} onPointerDown={keepFocus}>
+            <ToggleGroupItem value="center" aria-label="居中" title="居中" onMouseDown={keepFocus} onPointerDown={keepFocus}>
               <AlignCenter />
             </ToggleGroupItem>
-            <ToggleGroupItem value="right" aria-label="Align right" title="Align right" onMouseDown={keepFocus} onPointerDown={keepFocus}>
+            <ToggleGroupItem value="right" aria-label="右对齐" title="右对齐" onMouseDown={keepFocus} onPointerDown={keepFocus}>
               <AlignRight />
             </ToggleGroupItem>
-            <ToggleGroupItem value="justify" aria-label="Justify" title="Justify" onMouseDown={keepFocus} onPointerDown={keepFocus}>
+            <ToggleGroupItem value="justify" aria-label="两端对齐" title="两端对齐" onMouseDown={keepFocus} onPointerDown={keepFocus}>
               <AlignJustify />
             </ToggleGroupItem>
           </ToggleGroup>

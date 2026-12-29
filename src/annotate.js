@@ -70,12 +70,20 @@ export class Annotator {
       if (this.canvas.upperCanvasEl) this.canvas.__initRetinaScaling(this.previewPixelRatio, this.canvas.upperCanvasEl, this.canvas.contextTop);
     };
 
+    this.canvas.on('before:transform', () => {
+      this._beforeTransform = JSON.stringify(this.serialize());
+    });
     this.canvas.on('object:modified', ({ target }) => {
       if (target?.__skipTextModified) { delete target.__skipTextModified; this.onChange(); return; }
-      this._snapshot(); this.onChange();
+      if (this._beforeTransform) this._snapshot(this._beforeTransform);
+      else this.onChange();
+      this._beforeTransform = null;
     });
-    this.canvas.on('object:added', () => this.onChange());
-    this.canvas.on('object:removed', () => this.onChange());
+    this.canvas.on('mouse:up', () => { this._beforeTransform = null; });
+    // Emit one change at the end of load, not one per canvas object.
+    const canvasChange = () => { if (!this._loading && !this._shape) this.onChange(); };
+    this.canvas.on('object:added', canvasChange);
+    this.canvas.on('object:removed', canvasChange);
     this.canvas.on('mouse:dblclick', (opt) => {
       const o = opt.target;
       if (o && o.__kind === 'field') this.onFieldEdit?.(o.__meta?.name);
@@ -130,6 +138,20 @@ export class Annotator {
 
   load(model) {
     this.model = (model || []).map((m) => ({ ...m }));
+    this._loading = true;
+    try {
+      this._loadObjects();
+    } finally {
+      this._loading = false;
+    }
+    this.canvas.discardActiveObject();
+    this.setTool(this.tool);
+    this.canvas.renderAll();
+    this.paintInk();
+    this.onChange();
+  }
+
+  _loadObjects() {
     this.canvas.clear();
     this.canvas.backgroundColor = null;
     for (const m of this.model) {
@@ -144,11 +166,6 @@ export class Annotator {
         }
       }
     }
-    this.canvas.discardActiveObject();
-    this.setTool(this.tool);
-    this.canvas.renderAll();
-    this.paintInk();
-    this.onChange();
   }
 
   serialize() {
@@ -157,6 +174,7 @@ export class Annotator {
       .filter((m) => INK_TYPES.has(m.type) || m.type === 'retext' || m.type === 'mark')
       .map((m) => ({ ...m }));
     for (const obj of this.canvas.getObjects()) {
+      if (obj === this._shape) continue; // drag preview, not part of the saved page
       const m = this._fromFabric(obj, s);
       if (m) {
         if (obj.__resolved) m.resolved = true;
@@ -624,6 +642,7 @@ export class Annotator {
   _finishShape() {
     const obj = this._shape;
     const start = this._shapeStart;
+    const before = this.serialize();
     this._shape = null;
     this._shapeStart = null;
     if (!obj || !start) return;
@@ -644,7 +663,7 @@ export class Annotator {
       this.onNeedLink?.(rect);
       return;
     }
-    this._snapshot();
+    this._snapshot(JSON.stringify(before));
     if (this.tool === 'select') this.canvas.setActiveObject(obj);
     this.onChange();
   }
@@ -841,7 +860,7 @@ export class Annotator {
       copies.push(c);
     }
     if (!copies.length) return 0;
-    this.load([...this.serialize(), ...copies]);
+    this.replaceWithHistory([...this.serialize(), ...copies]);
     return copies.length;
   }
 
@@ -1041,8 +1060,13 @@ export class Annotator {
   }
 
   /* ================= 撤销 ================= */
-  _snapshot() {
-    this._undo.push(JSON.stringify(this.serialize()));
+  replaceWithHistory(next) {
+    this._snapshot();
+    this.load(next);
+  }
+
+  _snapshot(before = JSON.stringify(this.serialize())) {
+    this._undo.push(before);
     if (this._undo.length > 80) this._undo.shift();
     this._redo.length = 0;
     this.onChange();

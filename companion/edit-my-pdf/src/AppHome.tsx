@@ -211,7 +211,7 @@ function DocumentCard({
   };
   return (
     <li className="doc-card">
-      <a className="doc-thumb" href={href} onClick={open} aria-label={`Open ${session.name}`}>
+      <a className="doc-thumb" href={href} onClick={open} aria-label={`打开 ${session.name}`}>
         {preview ? (
           <img src={preview.src} alt="" />
         ) : (
@@ -243,7 +243,7 @@ function DocumentCard({
             description="同时删除当前浏览器中这份文档的编辑记录。"
             yes="确认删除"
           >
-            <Button type="button" size="sm" variant="destructive" className="doc-remove" aria-label={`Remove ${session.name}`}>
+            <Button type="button" size="sm" variant="destructive" className="doc-remove" aria-label={`移除 ${session.name}`}>
               <Trash2 />
               移除
             </Button>

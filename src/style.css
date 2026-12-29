@@ -402,6 +402,7 @@ body.theme-dark .eh-r-item:hover{border-color:#5b9bff;color:#8ab4ff;background:#
   padding:7px 9px;resize:vertical;line-height:1.55;
 }
 #dialog-input:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 2px rgba(26,109,255,.12)}
+#dialog-input[aria-invalid="true"]{border-color:#d94242;box-shadow:0 0 0 2px rgba(217,66,66,.14)}
 .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .dialog-actions button{
   height:29px;padding:0 16px;border:1px solid var(--line-d);background:#fff;

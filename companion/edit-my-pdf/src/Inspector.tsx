@@ -227,19 +227,19 @@ function AlignToggles({ value, justify, onAlign }: { value: TextAlign; justify: 
       onValueChange={(next) => {
         if (next === "left" || next === "center" || next === "right" || (justify && next === "justify")) onAlign(next);
       }}
-      aria-label="Alignment"
+      aria-label="对齐方式"
     >
-      <ToggleGroupItem value="left" aria-label="Align left" title="Align left" onMouseDown={keepFocus}>
+      <ToggleGroupItem value="left" aria-label="左对齐" title="左对齐" onMouseDown={keepFocus}>
         <AlignLeft />
       </ToggleGroupItem>
-      <ToggleGroupItem value="center" aria-label="Align center" title="Align center" onMouseDown={keepFocus}>
+      <ToggleGroupItem value="center" aria-label="居中" title="居中" onMouseDown={keepFocus}>
         <AlignCenter />
       </ToggleGroupItem>
-      <ToggleGroupItem value="right" aria-label="Align right" title="Align right" onMouseDown={keepFocus}>
+      <ToggleGroupItem value="right" aria-label="右对齐" title="右对齐" onMouseDown={keepFocus}>
         <AlignRight />
       </ToggleGroupItem>
       {justify && (
-        <ToggleGroupItem value="justify" aria-label="Justify" title="Justify" onMouseDown={keepFocus}>
+        <ToggleGroupItem value="justify" aria-label="两端对齐" title="两端对齐" onMouseDown={keepFocus}>
           <AlignJustify />
         </ToggleGroupItem>
       )}
@@ -258,13 +258,13 @@ function charList(chars: string[], joiner: "and" | "or"): string {
 
 const RELATION_TEXT: Record<Relation, string> = {
   same: "the page's own font",
-  close: "a close match to the page's font",
-  kind: "a stand-in for the page's font",
+  close: "a close match to 页面字体",
+  kind: "a stand-in for 页面字体",
   local: "the font installed on this computer",
   user: "the font you added",
 };
 
-// Tells the user where the characters the page's font lacks come from: the supplement they are
+// Tells the user where the characters 页面字体 lacks come from: the supplement they are
 // set in (a bundled open font of the page font's design, the font installed on this computer, or
 // a font file they added), the face set in place of a font the PDF names without including it,
 // and, for characters no supplement has, that they are shown in a
@@ -324,10 +324,10 @@ function GlyphNote({ patch, kind }: { patch: PatchAnnotation; kind: ContentKind 
                   type="button"
                   className="panel-note-action"
                   disabled={busy !== null}
-                  title={`Look for ${offer.name || "the page's font"} among the fonts installed on this computer; the browser asks once for permission, and the font is kept in this browser for every document.`}
+                  title={`在本机查找 ${offer.name || "页面字体"}。浏览器将请求一次授权，字体保存在当前浏览器中，可用于其他文档。`}
                   onClick={() => void lookUp(offer)}
                 >
-                  {busy === "local" ? "Looking for the font…" : "Use the installed font…"}
+                  {busy === "local" ? "正在查找字体…" : "使用本机字体…"}
                 </button>
                 {" · "}
               </>
@@ -336,17 +336,17 @@ function GlyphNote({ patch, kind }: { patch: PatchAnnotation; kind: ContentKind 
               type="button"
               className="panel-note-action"
               disabled={busy !== null}
-              title={`Pick a TrueType or OpenType file of ${offer.name || "the page's font"}; it is kept in this browser for every document.`}
+              title={`选择 ${offer.name || "页面字体"} 的 TrueType 或 OpenType 文件，保存在当前浏览器中，可用于其他文档。`}
               onClick={() => input.current?.click()}
             >
-              {busy === "file" ? "Adding the font…" : "Add this font…"}
+              {busy === "file" ? "正在添加字体…" : "添加字体…"}
             </button>
             <input
               ref={input}
               type="file"
               accept=".ttf,.otf,font/ttf,font/otf,font/sfnt"
               hidden
-              aria-label={`Font file for ${offer.name || "the page's font"}`}
+              aria-label={`字体文件：${offer.name || "页面字体"}`}
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
@@ -366,7 +366,7 @@ function strokePanel(id: ShapeId, selected: boolean) {
   return {
     panel: "stroke" as const,
     title: label,
-    detail: selected ? `Selected ${label.toLowerCase()}` : `Next ${label.toLowerCase()}`,
+    detail: selected ? `已选${label}` : `下一项：${label}`,
   };
 }
 
@@ -378,17 +378,17 @@ function panelFor(
   content: ContentElement | null,
 ) {
   if (selectedKind === "text") {
-    return { panel: "text" as const, title: "文字", detail: "Selected text" };
+    return { panel: "text" as const, title: "文字", detail: "已选文字" };
   }
   if (selectedKind === "emoji") {
-    return { panel: "empty" as const, title: "表情", detail: "Drag to move it, or use the handles to resize" };
+    return { panel: "empty" as const, title: "表情", detail: "拖动移动位置，拖动控制点调整大小" };
   }
   if (selectedKind === "signature") {
-    return { panel: "empty" as const, title: "签名", detail: "Drag to move it, or use the handles to resize" };
+    return { panel: "empty" as const, title: "签名", detail: "拖动移动位置，拖动控制点调整大小" };
   }
   if (selectedShape) return strokePanel(selectedShape, true);
   if (selectedKind === "ink") {
-    return { panel: "stroke" as const, title: "画笔", detail: "Selected stroke" };
+    return { panel: "stroke" as const, title: "画笔", detail: "已选笔迹" };
   }
   if (tool === "select" && content) {
     return {
@@ -398,20 +398,20 @@ function panelFor(
     };
   }
   if (tool === "text") {
-    return { panel: "text" as const, title: "文字", detail: "Next text box" };
+    return { panel: "text" as const, title: "文字", detail: "新建文本框" };
   }
   if (tool === "shape") return strokePanel(shape, false);
   if (tool === "emoji") {
-    return { panel: "empty" as const, title: "表情", detail: "Pick an emoji to place it on the page" };
+    return { panel: "empty" as const, title: "表情", detail: "选择表情后点击页面放置" };
   }
   if (tool === "signature") {
-    return { panel: "empty" as const, title: "签名", detail: "Type a name or upload a signature" };
+    return { panel: "empty" as const, title: "签名", detail: "输入姓名或上传签名图片" };
   }
   if (tool === "pencil") {
-    return { panel: "stroke" as const, title: "画笔", detail: "Next stroke" };
+    return { panel: "stroke" as const, title: "画笔", detail: "下一笔样式" };
   }
   if (tool === "eraser") {
-    return { panel: "empty" as const, title: "橡皮擦", detail: "Click a mark to remove it" };
+    return { panel: "empty" as const, title: "橡皮擦", detail: "点击要擦除的标记" };
   }
   return { panel: "empty" as const, title: "未选中对象", detail: "点击页面中的文字或标记以编辑。" };
 }
@@ -595,7 +595,7 @@ export function Inspector({
   const objectsDetail =
     objects.length === 0
       ? "暂无编辑记录"
-      : `On ${pageCount} ${pageCount === 1 ? "page" : "pages"}, in the order added`;
+      : `共 ${pageCount} 页，按添加顺序排列`;
   const fillSolid = stroke.fill !== null;
 
   const className = ["inspector", open ? "" : "collapsed", dragging ? "resizing" : ""].filter(Boolean).join(" ");
@@ -610,7 +610,7 @@ export function Inspector({
         <SplitHandle
           className="inspector-handle"
           orientation="vertical"
-          label="Width of the sidebar"
+          label="侧栏宽度"
           valueNow={Math.round(layout.width)}
           valueMin={INSPECTOR_MIN_WIDTH}
           valueMax={maxInspectorWidth(windowWidth)}
@@ -673,7 +673,7 @@ export function Inspector({
         <SplitHandle
           className="inspector-splitter"
           orientation="horizontal"
-          label="Height of the object list"
+          label="对象列表高度"
           valueNow={Math.round(layout.split * 100)}
           valueMin={Math.round(PANE_MIN_HEIGHT_FRACTION * 100)}
           valueMax={Math.round((1 - PANE_MIN_HEIGHT_FRACTION) * 100)}
@@ -699,9 +699,9 @@ export function Inspector({
               {view.panel === "text" && (
                 <>
                   <PanelSection title="文字">
-                    <PropRow label="Font">
+                    <PropRow label="字体">
                       <Select value={text.fontId} onValueChange={(value) => onFont(value as FontId)}>
-                        <SelectTrigger size="sm" className="w-full" aria-label="Font">
+                        <SelectTrigger size="sm" className="w-full" aria-label="字体">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -729,7 +729,7 @@ export function Inspector({
                         onToggle={onToggle}
                       />
                     </PropRow>
-                    <PropRow label="Align">
+                    <PropRow label="对齐">
                       <AlignToggles
                         value={text.align}
                         justify={false}
@@ -741,7 +741,7 @@ export function Inspector({
                     <PropRow label="颜色">
                       <div className="color-row">
                         <ColorControl
-                          label="Text colour"
+                          label="文字颜色"
                           appearance="text"
                           size="icon-sm"
                           color={text.color}
@@ -753,8 +753,8 @@ export function Inspector({
                       </div>
                     </PropRow>
                   </PanelSection>
-                  <PanelSection title="Box">
-                    <PropRow label="Auto width" htmlFor="auto-width">
+                  <PanelSection title="文本框">
+                    <PropRow label="自动宽度" htmlFor="auto-width">
                       <Switch
                         id="auto-width"
                         size="sm"
@@ -807,14 +807,14 @@ export function Inspector({
                       {fillSolid && (
                         <>
                           <PropRow label="颜色" top>
-                            <div className="swatch-grid" role="group" aria-label="Fill swatches">
+                            <div className="swatch-grid" role="group" aria-label="填充色板">
                               {SWATCHES.map((swatch) => {
                                 const selected = stroke.fill?.toLowerCase() === swatch;
                                 return (
                                   <button
                                     key={swatch}
                                     type="button"
-                                    aria-label={`Fill ${swatch}`}
+                                    aria-label={`填充色 ${swatch}`}
                                     aria-pressed={selected}
                                     className={selected ? "swatch selected" : "swatch"}
                                     style={{ background: swatch }}
@@ -827,7 +827,7 @@ export function Inspector({
                             <div className="color-row">
                               <Input
                                 type="color"
-                                aria-label="Fill colour"
+                                aria-label="填充颜色"
                                 value={stroke.fill ?? "#dbeafe"}
                                 className="color-well"
                                 onPointerDown={onAdjustStart}
@@ -855,7 +855,7 @@ export function Inspector({
                     <PropRow label="颜色">
                       <div className="color-row">
                         <ColorControl
-                          label="Stroke colour"
+                          label="描边颜色"
                           appearance="stroke"
                           size="icon-sm"
                           color={stroke.color}
@@ -888,7 +888,7 @@ export function Inspector({
                           onAdjustStart={onAdjustStart}
                           onAdjustEnd={onAdjustEnd}
                         />
-                        <PropRow label="Tip">
+                        <PropRow label="笔端">
                           <ToggleGroup
                             type="single"
                             variant="outline"
@@ -899,20 +899,20 @@ export function Inspector({
                             onValueChange={(value) => {
                               if (value === "round" || value === "square" || value === "butt") onCap(value);
                             }}
-                            aria-label="Stroke tip"
+                            aria-label="笔端样式"
                           >
                             <ToggleGroupItem value="round" onMouseDown={keepFocus}>
-                              Round
+                              圆头
                             </ToggleGroupItem>
                             <ToggleGroupItem value="square" onMouseDown={keepFocus}>
-                              Square
+                              方头
                             </ToggleGroupItem>
                             <ToggleGroupItem value="butt" onMouseDown={keepFocus}>
-                              Flat
+                              平头
                             </ToggleGroupItem>
                           </ToggleGroup>
                         </PropRow>
-                        <PropRow label="Pattern">
+                        <PropRow label="线型">
                           <ToggleGroup
                             type="single"
                             variant="outline"
@@ -924,7 +924,7 @@ export function Inspector({
                               const preset = DASHES.find((item) => item.id === value);
                               if (preset) onDash(preset.dash);
                             }}
-                            aria-label="Stroke pattern"
+                            aria-label="线条样式"
                           >
                             {DASHES.map((item) => (
                               <ToggleGroupItem key={item.id} value={item.id} onMouseDown={keepFocus}>
@@ -940,7 +940,7 @@ export function Inspector({
               )}
 
               {view.panel === "content" && patch?.role === "text" && format && (
-                <PanelSection title={format.selection ? "Selection" : "文字"}>
+                <PanelSection title={format.selection ? "所选对象" : "文字"}>
                   <NumberSlider
                     label="尺寸"
                     value={format.fontSize}
@@ -958,14 +958,14 @@ export function Inspector({
                     />
                   </PropRow>
                   {format.wrap && (
-                    <PropRow label="Align">
+                    <PropRow label="对齐">
                       <AlignToggles value={format.align} justify onAlign={(align) => onFormat({ align })} />
                     </PropRow>
                   )}
                   <PropRow label="颜色">
                     <div className="color-row">
                       <ColorControl
-                        label="Text colour"
+                        label="文字颜色"
                         appearance="text"
                         size="icon-sm"
                         color={format.color}
@@ -980,7 +980,7 @@ export function Inspector({
               )}
 
               {view.panel === "content" && content?.text && (
-                <PanelSection title="On the page">
+                <PanelSection title="页面内容">
                   <p className="content-quote">{content.text}</p>
                 </PanelSection>
               )}

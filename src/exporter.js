@@ -472,22 +472,25 @@ function addFormField(form, page, m, map, font) {
     width: Math.abs(b.x - a.x),
     height: Math.abs(b.y - a.y)
   };
-  if (rect.width < 6 || rect.height < 6) return false;
+  if (rect.width < 1 || rect.height < 1) throw new Error('字段区域太小，请放大后重画。');
+  // Duplicated pages and legacy drafts can contain repeated names. Keep
+  // the shared value, but attach every visible widget to the output.
   const name = m.name;
-  if (!name || form.getFields().some((f) => f.getName() === name)) return false;
+  if (!name) throw new Error('缺少字段名');
+  const existing = form.getFields().find(f=>f.getName()===name);
   const size = Math.max(8, Math.min(12, rect.height * 0.55));
   if (m.kind === 'check') {
-    const f = form.createCheckBox(name);
+    const f = existing || form.createCheckBox(name);
     f.addToPage(page, rect);
-    if (m.value) f.check();
+    if (m.value === true || m.value === 'true') f.check();
   } else if (m.kind === 'select') {
-    const f = form.createDropdown(name);
+    const f = existing || form.createDropdown(name);
     const opts = (m.options || []).filter(Boolean);
     f.setOptions(opts.length ? opts : ['选项一', '选项二']);
     if (m.value && opts.includes(m.value)) f.select(m.value);
     f.addToPage(page, rect, { font, size });
   } else {
-    const f = form.createTextField(name);
+    const f = existing || form.createTextField(name);
     if (m.value) f.setText(String(m.value));
     f.addToPage(page, rect, { font, size });
   }
@@ -591,7 +594,7 @@ export async function buildPdf({ sources, pages, opts = {} }) {
       for (const m of fields) {
         try {
           if (addFormField(form, pg, m, map, font)) madeFields = true;
-        } catch (e) { console.warn('建表单字段失败', m.name, e); }
+        } catch (e) { throw new Error('创建表单域「' + m.name + '」失败：' + e.message); }
       }
     }
     if (opts.onProgress) opts.onProgress(i + 1, total);

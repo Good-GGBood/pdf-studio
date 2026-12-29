@@ -106,7 +106,7 @@ export function ToolDock({
     ids: group.ids.filter((id) => SHAPE_LABEL[id].toLowerCase().includes(shapeNeedle)),
   })).filter((group) => group.ids.length > 0);
   const matchesEmojiSearch = (text: string) =>
-    !emojiNeedle || ` ${text.toLowerCase()}`.includes(` ${emojiNeedle}`);
+    !emojiNeedle || (/[\u3400-\u9fff]/u.test(emojiNeedle) && text.includes(emojiNeedle)) || ` ${text.toLowerCase()}`.includes(` ${emojiNeedle}`);
   const emojiGroups = EMOJI_GROUPS.map((group) => {
     const title = group.title.toLowerCase();
     const groupMatches = emojiNeedle !== "" && (title === emojiNeedle || title === `${emojiNeedle}s`);
@@ -169,11 +169,11 @@ export function ToolDock({
                 </div>
               </PanelSection>
               <PanelSection title="颜色">
-                <Swatches label="Stroke colour" color={stroke.color} onColor={onStrokeColor} />
+                <Swatches label="描边颜色" color={stroke.color} onColor={onStrokeColor} />
                 <div className="color-row">
                   <Input
                     type="color"
-                    aria-label="Stroke colour"
+                    aria-label="描边颜色"
                     value={stroke.color}
                     className="color-well"
                     onPointerDown={onAdjustStart}
@@ -190,7 +190,7 @@ export function ToolDock({
                       type="number"
                       min={1}
                       max={48}
-                      aria-label="Stroke width value"
+                      aria-label="线宽数值"
                       value={Math.round(stroke.strokeWidth)}
                       className="number-field"
                       onFocus={onAdjustStart}
@@ -201,7 +201,7 @@ export function ToolDock({
                       onBlur={onAdjustEnd}
                     />
                     <Slider
-                      aria-label="Stroke width"
+                      aria-label="线宽"
                       min={1}
                       max={48}
                       step={1}
@@ -218,7 +218,7 @@ export function ToolDock({
                       type="number"
                       min={5}
                       max={100}
-                      aria-label="Opacity value"
+                      aria-label="不透明度数值"
                       value={opacity}
                       className="number-field"
                       onFocus={onAdjustStart}
@@ -240,7 +240,7 @@ export function ToolDock({
                     />
                   </div>
                 </PropRow>
-                <PropRow label="Tip">
+                <PropRow label="笔端">
                   <ToggleGroup
                     type="single"
                     variant="outline"
@@ -251,14 +251,14 @@ export function ToolDock({
                     onValueChange={(value) => {
                       if (value === "round" || value === "square" || value === "butt") onCap(value);
                     }}
-                    aria-label="Stroke tip"
+                    aria-label="笔端样式"
                   >
-                    <ToggleGroupItem value="round">Round</ToggleGroupItem>
-                    <ToggleGroupItem value="square">Square</ToggleGroupItem>
-                    <ToggleGroupItem value="butt">Flat</ToggleGroupItem>
+                    <ToggleGroupItem value="round">圆头</ToggleGroupItem>
+                    <ToggleGroupItem value="square">方头</ToggleGroupItem>
+                    <ToggleGroupItem value="butt">平头</ToggleGroupItem>
                   </ToggleGroup>
                 </PropRow>
-                <PropRow label="Pattern">
+                <PropRow label="线型">
                   <ToggleGroup
                     type="single"
                     variant="outline"
@@ -270,7 +270,7 @@ export function ToolDock({
                       const preset = DASHES.find((item) => item.id === value);
                       if (preset) onDash(preset.dash);
                     }}
-                    aria-label="Stroke pattern"
+                    aria-label="线条样式"
                   >
                     {DASHES.map((item) => (
                       <ToggleGroupItem key={item.id} value={item.id}>
@@ -283,7 +283,7 @@ export function ToolDock({
             </>
           ) : emojis ? (
             emojiGroups.length === 0 ? (
-              <PanelEmpty title="No emoji match">Try another word.</PanelEmpty>
+              <PanelEmpty title="未找到表情">请换个关键词试试。</PanelEmpty>
             ) : (
               emojiGroups.map((group) => (
                 <PanelSection key={group.title} title={group.title}>
@@ -305,7 +305,7 @@ export function ToolDock({
               ))
             )
           ) : shapeGroups.length === 0 ? (
-            <PanelEmpty title="No shapes match">Try another word.</PanelEmpty>
+            <PanelEmpty title="未找到图形">请换个关键词试试。</PanelEmpty>
           ) : (
             shapeGroups.map((group) => (
               <PanelSection key={group.title} title={group.title}>

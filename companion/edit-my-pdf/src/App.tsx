@@ -681,7 +681,7 @@ export function Editor({ sessionId }: { sessionId: string }) {
         setSourcePdf(next);
       } catch (cause) {
         if (!cancelled && loadId.current === id) {
-          setError(cause instanceof Error ? cause.message : "Could not open this document");
+          setError(cause instanceof Error ? cause.message : "无法打开文档");
         }
       }
     })();
@@ -785,7 +785,7 @@ export function Editor({ sessionId }: { sessionId: string }) {
         if (!firstId) firstId = id;
       }
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Could not open this PDF";
+      const message = cause instanceof Error ? cause.message : "无法打开 PDF";
       setError(
         message.toLowerCase().includes("password")
           ? "This PDF is password protected."
@@ -833,7 +833,7 @@ export function Editor({ sessionId }: { sessionId: string }) {
       link.click();
       link.remove();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not export the PDF");
+      setError(cause instanceof Error ? cause.message : "导出 PDF 失败");
     } finally {
       exportBusy.current = false;
       setExporting(false);
@@ -1302,12 +1302,12 @@ export function Editor({ sessionId }: { sessionId: string }) {
       id: "file",
       label: "文件",
       entries: [
-        { kind: "item", label: "Open PDF…", icon: <FolderOpen />, shortcut: shortcut("mod", "o"), onSelect: () => fileRef.current?.click() },
+        { kind: "item", label: "打开 PDF…", icon: <FolderOpen />, shortcut: shortcut("mod", "o"), onSelect: () => fileRef.current?.click() },
         ...(sessions.length > 1
           ? [
               {
                 kind: "sub" as const,
-                label: "Switch document",
+                label: "切换文档",
                 icon: <FileText />,
                 entries: [
                   {
@@ -1479,7 +1479,7 @@ export function Editor({ sessionId }: { sessionId: string }) {
       )}
       {pageTotal > 0 && (
         <span className="doc-title-meta">
-          {pageTotal} {pageTotal === 1 ? "page" : "pages"}
+          共 {pageTotal} 页
         </span>
       )}
     </div>
@@ -1645,7 +1645,7 @@ export function Editor({ sessionId }: { sessionId: string }) {
                 onScroll={revealScrollTip}
               >
                 {loaded.name === "Untitled.pdf" && history.value.annotations.length === 0 && (
-                  <p className="blank-hint">Open a PDF, or draw and type on this blank page.</p>
+                  <p className="blank-hint">打开 PDF，或直接在空白页上绘图、输入文字。</p>
                 )}
                 {loaded.pages.map((page, index) => (
                   <PageStage
@@ -1697,7 +1697,7 @@ export function Editor({ sessionId }: { sessionId: string }) {
                 style={{ top: readout.tipTop, right: readout.tipRight }}
                 aria-hidden="true"
               >
-                Page {pageNumber}
+                第 {pageNumber} 页
               </div>
             )}
           </div>

@@ -1545,7 +1545,7 @@ export function PageStage({
                   <div
                     key={edge}
                     className={`edge edge-${edge}`}
-                    aria-label="Move text"
+                    aria-label="移动文字"
                     onPointerDown={(event) => {
                       event.stopPropagation();
                       event.preventDefault();
@@ -1573,7 +1573,7 @@ export function PageStage({
                     key={handle}
                     type="button"
                     className={`handle ${handle}`}
-                    aria-label={`Resize ${handle}`}
+                    aria-label={`调整大小：${handle}`}
                     onPointerDown={(event) => {
                       event.stopPropagation();
                       event.preventDefault();
@@ -1611,10 +1611,10 @@ export function PageStage({
                 }}
                 value={annotation.text}
                 readOnly={textLayoutBusy}
-                placeholder="Type here"
+                placeholder="在这里输入"
                 rows={1}
                 spellCheck={false}
-                aria-label="Annotation text"
+                aria-label="批注文字"
                 style={{
                   fontFamily: fontCss(annotation.fontId),
                   fontSize: annotation.fontSize * scale,
@@ -1718,7 +1718,7 @@ export function PageStage({
         <div
           className={`hit-layer tool-${tool}${grabTool === tool ? " can-move" : ""}`}
           role="application"
-          aria-label="Drawing surface"
+          aria-label="绘图区域"
           onMouseDown={(event) => event.preventDefault()}
           onPointerDown={onPointerDown}
           onPointerMove={moveDrag}
@@ -2126,8 +2126,8 @@ export function PageStage({
                 <div
                   className="content-grip"
                   role="button"
-                  aria-label="Move text"
-                  title="Drag to move the text"
+                  aria-label="移动文字"
+                  title="拖动以移动文字"
                   style={{
                     left: (patch.x - slackShift) * scale - 18,
                     top: (patch.y + patch.fontSize * 0.5) * scale - 8,
@@ -2145,10 +2145,10 @@ export function PageStage({
                   className="content-grip resize"
                   role="slider"
                   tabIndex={0}
-                  aria-label="Width of the text box"
+                  aria-label="文本框宽度"
                   aria-valuenow={Math.round(currentWidth)}
                   aria-valuemin={Math.round(Math.max(12, patch.fontSize * 3))}
-                  title="Drag to change the width the text wraps in, or press Tab and use the arrow keys"
+                  title="拖动调整文本框宽度，或按 Tab 后用方向键调整"
                   style={{
                     left: (patch.x - slackShift + (patch.wrap ? blockWidth(patch) : Math.max(patch.w, 1))) * scale + 4,
                     top: (patch.y + patch.fontSize * 0.5) * scale - 8,
@@ -2277,7 +2277,7 @@ export function PageStage({
                 <div
                   key={edge}
                   className={`edge edge-${edge}`}
-                  aria-label={`Resize ${edge}`}
+                  aria-label={`调整大小：${edge}`}
                   onPointerDown={(event) => startResize(event, edge)}
                   onPointerMove={moveDrag}
                   onPointerUp={finishDrag}
@@ -2288,7 +2288,7 @@ export function PageStage({
                   key={handle}
                   type="button"
                   className={`handle ${handle}`}
-                  aria-label={`Resize ${handle}`}
+                  aria-label={`调整大小：${handle}`}
                   onPointerDown={(event) => startResize(event, handle)}
                   onPointerMove={moveDrag}
                   onPointerUp={finishDrag}
@@ -2298,8 +2298,8 @@ export function PageStage({
                 <div
                   className="content-grip"
                   role="button"
-                  aria-label={annotation.kind === "emoji" ? "Move emoji" : annotation.kind === "signature" && annotation.imageName ? "移动图片" : "Move signature"}
-                  title={annotation.kind === "emoji" ? "Drag to move the emoji" : "Drag to move the signature"}
+                  aria-label={annotation.kind === "emoji" ? "移动表情" : annotation.kind === "signature" && annotation.imageName ? "移动图片" : "移动签名"}
+                  title={annotation.kind === "emoji" ? "拖动以移动表情" : "拖动以移动签名"}
                   onPointerDown={startMove}
                   onPointerMove={moveDrag}
                   onPointerUp={finishDrag}
@@ -2371,7 +2371,7 @@ export function PageStage({
               key={`${annotation.id}-rotate`}
               type="button"
               className="rotate-handle"
-              aria-label="Rotate"
+              aria-label="旋转"
               style={{ left: anchor.x * scale, top: anchor.y * scale }}
               onPointerDown={startRotate}
               onPointerMove={moveDrag}
@@ -2422,7 +2422,7 @@ export function PageStage({
         )}
       </div>
       </div>
-      <span className="page-number">Page {pageIndex + 1}</span>
+      <span className="page-number">第 {pageIndex + 1} 页</span>
     </div>
   );
 }

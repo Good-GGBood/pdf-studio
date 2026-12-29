@@ -162,7 +162,7 @@ function renderEntries(kit: Kit, entries: MenuEntry[], prefix: string): ReactNod
 // The menus side by side, each opening below its name.
 export function MenuBar({ menus }: { menus: MenuDef[] }) {
   return (
-    <Menubar className="app-menubar" aria-label="Application menu">
+    <Menubar className="app-menubar" aria-label="应用菜单">
       {menus.map((menu) => (
         <MenubarMenu key={menu.id}>
           <MenubarTrigger>{menu.label}</MenubarTrigger>
@@ -178,7 +178,7 @@ export function MenuButton({ menus }: { menus: MenuDef[] }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" aria-label="Menu">
+        <Button type="button" variant="ghost" size="icon" aria-label="菜单">
           <MenuIcon />
         </Button>
       </DropdownMenuTrigger>

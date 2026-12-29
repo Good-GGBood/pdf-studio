@@ -21,8 +21,11 @@ python tools/ui-workflow.py
 python tools/ui-pages.py
 python tools/ui-search.py
 python tools/ui-output.py
+python tools/ui-regression.py
 ```
 
 第一个脚本验证首页、导出、OCR 和跨编辑器交接；第二个验证最近文件、整批导入失败、表单分来源填写与恢复、CSV 导入和可编辑 PDF 下载回读；第三个验证页面整理、空白识别、撤销隔离、拖放、体检、书签拆分和下载回读；第四个验证全文查找、正则与 CSV、按选区覆盖并回读 PDF、批量高亮和撤销、窄屏排版、文字提取以及模拟语音的停止与恢复；第五个检查批注筛选与 Markdown、分页 CSV、长清单及页码跳转，回读导出 PDF、清单链接、编号和纸张，核对密文像素、单页 PNG、剪贴板替身、长图、图片包、去底色及 OCR 文字层；还覆盖书签树编辑、导入校验、CSV 和 Markdown 往返、选页与完整 PDF 目录回读、窄屏深色菜单。转换测试动态生成三页合成表格，回读 XLSX、CSV、ZIP、DOCX，另测页眉页脚取消和指定页写入。
+
+第六个脚本按 PS-01 至 PS-20 复测导出隔离、扫描、表单与批注、附件和编辑器交接等问题。可用 `python tools/ui-regression.py forms attachments` 单独复测部分流程，下载文件在浏览器外用 PDF.js 回读。
 
 本机已有 Edge 时也可跳过第二条下载命令，在 PowerShell 中设置 `$env:BROWSER_CHANNEL='msedge'`。脚本使用独立无头浏览器上下文与仓库内合成样本；不读取个人浏览器配置或上传文档。临时文件保存在被忽略的 `.test-artifacts/`。浏览器测试独立于 npm test，需手动运行。

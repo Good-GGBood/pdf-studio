@@ -135,7 +135,7 @@ export function indentText(rows, maxPad = 8, unit = 1) {
   return out;
 }
 
-export function dialog({ title, sub = '', value = '', multiline = true, password = false, confirm = false }) {
+export function dialog({ title, sub = '', value = '', multiline = true, password = false, confirm = false, validate = null }) {
   return new Promise(resolve => {
     const dlg = $('#dialog');
     if (!dlg.hidden) { resolve(confirm ? false : null); return; }
@@ -151,7 +151,24 @@ export function dialog({ title, sub = '', value = '', multiline = true, password
     dlg.hidden = false;
     const controls = confirm ? [cancel,ok] : [input,cancel,ok];
 
+    function clearValidation() {
+      input.removeAttribute('aria-invalid');
+      $('#dialog-sub').textContent = sub;
+    }
+    if (validate) input.addEventListener('input', clearValidation);
     function finish(accepted) {
+      if (accepted && validate) {
+        const error = validate(input.value);
+        if (error) {
+          $('#dialog-sub').textContent = error;
+          input.setAttribute('aria-invalid','true');
+          input.focus();
+          input.select();
+          return;
+        }
+      }
+      input.removeEventListener('input', clearValidation);
+      input.removeAttribute('aria-invalid');
       const result = confirm ? accepted : accepted ? input.value : null;
       input.value = '';
       dlg.hidden = true;
