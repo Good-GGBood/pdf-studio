@@ -179,9 +179,14 @@ def history(page):
     # Wait for the fit-to-page redraw before locating the title in canvas coordinates.
     expect(g("#thumb-list .thumb").first.locator("canvas")).to_be_visible()
     ready(page, 3)
-    span = g("#text-layer span").first
-    box = span.bounding_box()
-    page.mouse.dblclick(box["x"] + box["width"]/2, box["y"] + box["height"]/2)
+    # A resize can replace the text layer between the idle check and the
+    # coordinate read. Query visibility and the hit point in the same frame.
+    point = page.wait_for_function("""() => {
+        if (document.getElementById('stage').hasAttribute('aria-busy')) return false;
+        const r = document.querySelector('#text-layer span')?.getBoundingClientRect();
+        return r?.width && r.height ? [r.x + r.width/2, r.y + r.height/2] : false;
+    }""").json_value()
+    page.mouse.dblclick(*point)
     g("#dialog-input").fill("PAGE ONE EDIT")
     g("#dialog-ok").click()
     expect(g("#btn-undo")).to_be_enabled()
