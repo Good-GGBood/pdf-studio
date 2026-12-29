@@ -338,7 +338,7 @@ function drawPageNo(page, map, font, pn, index, total, ord) {
   const text = String(pn.format || '{n} / {total}')
     .replace(/\{n\}/g, fmtPageNo(n, pn.style))
     .replace(/\{total\}/g, fmtPageNo(totalN, pn.style))
-    .replace(/\{page\}/g, String(index + 1))
+    .replace(/\{page\}/g, String(o + 1))
     .replace(/\{label\}/g, pn.label != null && pn.label !== '' ? String(pn.label) : fmtPageNo(n, pn.style));
   const tw = font.widthOfTextAtSize(text, pn.size);
   let vx = pn.viewW / 2 - tw / 2;
@@ -519,9 +519,11 @@ export async function buildPdf({ sources, pages, opts = {} }) {
   }
   const copiedPageSources = [];
 
-  // 只在水印/页码/贝茨作用于指定页时用：range 是 0 基页序号数组
-  const range = Array.isArray(opts.range) && opts.range.length ? new Set(opts.range) : null;
-  const seq = (i) => (range ? opts.range.indexOf(i) : i);
+  // null is unrestricted. A projected range can be empty when the chosen
+  // output pages and the marking range do not intersect.
+  const order = values => Array.isArray(values) ? new Map(values.map((v,k) => [v,k])) : null;
+  const range = order(opts.range);
+  const seq = i => range ? range.get(i) : i;
   let wmImg = null;
   if (opts.imageWatermark && opts.imageWatermark.bytes) {
     try {
@@ -529,21 +531,11 @@ export async function buildPdf({ sources, pages, opts = {} }) {
       wmImg = iw.mime === 'image/jpeg' ? await out.embedJpg(iw.bytes) : await out.embedPng(iw.bytes);
     } catch (e) { console.warn('水印图片嵌入失败', e); }
   }
-  const iwSet = opts.imageWatermark && Array.isArray(opts.imageWatermark.range) && opts.imageWatermark.range.length
-    ? new Set(opts.imageWatermark.range)
-    : null;   // 图水印自己的页码范围，空=全部页（不复用 waterMark 的 range）
+  const iwSet = order(opts.imageWatermark?.range);
   const total = pages.length;
-  // 贝茨有自己的页码范围：与文字水印的 range 互不影响
-  // 成对排版的生效范围：范围外的页不印页码、也不印贝茨（排版只作用于指定页）
-  const pairSet = opts.pageNumber && Array.isArray(opts.pageNumber.pairRange) && opts.pageNumber.pairRange.length
-    ? new Set(opts.pageNumber.pairRange)
-    : null;
-  const batesRange = Array.isArray(opts.batesRange) && opts.batesRange.length ? opts.batesRange : null;
-  // 第二套水印文字：这些页不用主文字，改用 text2（封面「原件」/ 正文「副本」这类）
-  const wm2Set = opts.watermark && opts.watermark.text2 && Array.isArray(opts.watermark.range2) && opts.watermark.range2.length
-    ? new Set(opts.watermark.range2)
-    : null;
-  const batesSet = batesRange ? new Set(batesRange) : null;
+  const pairSet = order(opts.pageNumber?.pairRange);
+  const wm2Set = order(opts.watermark?.range2);
+  const batesSet = order(opts.batesRange);
   let madeFields = false;
   const pendingLinks = [];
   for (let i = 0; i < total; i++) {
@@ -572,7 +564,7 @@ export async function buildPdf({ sources, pages, opts = {} }) {
     }
     if (opts.cropMarks) drawCropMarks(pg, map, opts.cropMarks);
     const inRange = !range || range.has(i);
-    const wmAlt = !!(wm2Set && wm2Set.has(i) && opts.watermark.text2);
+    const wmAlt = !!(wm2Set && wm2Set.has(i) && opts.watermark?.text2);
     if ((inRange && opts.watermark && opts.watermark.text) || wmAlt) {
       drawWatermark(pg, map, font, {
         ...opts.watermark,
@@ -589,7 +581,7 @@ export async function buildPdf({ sources, pages, opts = {} }) {
     const batesIn = (!batesSet || batesSet.has(i)) && (!pairSet || pairSet.has(i));
     if (batesIn && opts.bates && opts.bates.enabled) {
       // 重新起号：只给正文编号时 3-10 页从 0001 开始，而不是 0003
-      const batesNum = batesSet && opts.bates.resetInRange ? Math.max(0, batesRange.indexOf(i)) : seq(i);
+      const batesNum = batesSet && opts.bates.resetInRange ? batesSet.get(i) : i;
       drawBates(pg, map, font, { ...opts.bates, viewW: spec.viewW, viewH: spec.viewH }, batesNum, i);
     }
     if ((spec.model || []).some((m) => m.type === 'link')) pendingLinks.push({ pg, model: spec.model, map });

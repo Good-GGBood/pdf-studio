@@ -1,4 +1,4 @@
-import { PDFDocument, PDFName, PDFDict, PDFArray, PDFNumber, PDFHexString, rgb } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, PDFDict, PDFArray, PDFNumber, PDFHexString, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath } from '@cantoo/pdf-lib';
 import * as fontkitNs from '@cantoo/fontkit';
 import { fontBytes, hexToRgb } from './exporter.js';
 import { saveEncrypted } from './encrypted-save.js';
@@ -249,33 +249,47 @@ export async function pdfFromJpegs(items) {
 
 /* ================= 图片瘦身（保留文字层） ================= */
 /** 把页面里过大的 JPEG 图按目标 DPI 重采样，文字/矢量/书签/链接全部保留 */
-/** 装订边：每页向外扩出 mm 毫米（一侧），内容整体平移，矢量与文字层都保留 */
+/** Extend the visible box in place. Embedding a page in a new PDF loses
+ * its rotation, form fields, internal destinations, outline and attachments.
+ * Coordinates of existing content and annotation rectangles stay unchanged. */
 export async function addGutter(bytes, { side = 'left', mm = 0, only = null, password = '' } = {}) {
-  const gap = (mm || 0) * MM;
-  if (!(gap > 0)) return { bytes, pages: 0 };
-  const src = await loadDoc(bytes, password);
-  const out = await PDFDocument.create();
-  const total = src.getPageCount();
-  const want = only ? new Set(only.filter((i) => i >= 0 && i < total)) : null;
+  const gap = mm * MM;
+  if (!(gap > 0) || !Number.isFinite(gap) || only?.length === 0) return { bytes, pages:0 };
+  const doc = await loadDoc(bytes, password);
+  const want = only ? new Set(only) : null;
+  const edges = ['left', 'bottom', 'right', 'top'];
   let pages = 0;
-  for (let i = 0; i < total; i++) {
-    const page = src.getPage(i);
-    if (want && !want.has(i)) {
-      const [c] = await out.copyPages(src, [i]);
-      out.addPage(c);
-      continue;
+  for (const [i, page] of doc.getPages().entries()) {
+    if (want && !want.has(i)) continue;
+    const requested = side === 'alternate' ? (i % 2 ? 'right' : 'left') : side;
+    const turn = Math.round(page.getRotation().angle / 90);
+    const edge = edges[((edges.indexOf(requested) + turn) % 4 + 4) % 4];
+    const media = page.getMediaBox(), crop = page.getCropBox();
+    const x = Math.max(media.x, crop.x), y = Math.max(media.y, crop.y);
+    const w = Math.min(media.x + media.width, crop.x + crop.width) - x;
+    const h = Math.min(media.y + media.height, crop.y + crop.height) - y;
+    if (w <= 0 || h <= 0) throw new Error('第 ' + (i+1) + ' 页的裁切框无效。');
+
+    // The new strip must not reveal marks previously outside the CropBox.
+    if (page.node.Contents()) {
+      page.node.normalize();
+      const ref = ops => doc.context.register(doc.context.contentStream(ops));
+      const ok = page.node.wrapContentStreams(
+        ref([pushGraphicsState(), rectangle(x,y,w,h), clip(), endPath()]),
+        ref([popGraphicsState()])
+      );
+      if (!ok) throw new Error('第 ' + (i+1) + ' 页无法安全扩边。');
     }
-    // 左右交替：书册装订，奇数页（1-based）留左，偶数页留右
-    const s = side === 'alternate' ? (i % 2 === 0 ? 'left' : 'right') : side;
-    const w = page.getWidth();
-    const h = page.getHeight();
-    const emb = await out.embedPage(page);
-    const horizontal = s === 'left' || s === 'right';
-    const np = out.addPage([horizontal ? w + gap : w, horizontal ? h : h + gap]);
-    np.drawPage(emb, { x: s === 'left' ? gap : 0, y: s === 'bottom' ? gap : 0 });
+    const box = [
+      edge === 'left' ? x-gap : x, edge === 'bottom' ? y-gap : y,
+      w + (edge === 'left' || edge === 'right' ? gap : 0),
+      h + (edge === 'top' || edge === 'bottom' ? gap : 0)
+    ];
+    page.setMediaBox(...box);
+    page.setCropBox(...box);
     pages++;
   }
-  return { bytes: await out.save(), pages };
+  return { bytes:pages ? await doc.save({ updateFieldAppearances:false }) : bytes, pages };
 }
 
 /* 把尺寸不一致的页缩放并居中到目标纸张（只动尺寸不同的页，其它页原样拷贝） */
@@ -586,6 +600,13 @@ export async function redactPages(bytes, redact, raster) {
   const src = await loadDoc(bytes);
   const out = await PDFDocument.create();
   const pages = src.getPages();
+  for (const i of redact) {
+    const r = raster.get(i);
+    if (!Number.isInteger(i) || !pages[i] || !r?.bytes?.length ||
+        !Number.isFinite(r.w) || !Number.isFinite(r.h) || r.w <= 0 || r.h <= 0) {
+      throw new Error('缺少有效的遮盖页图像，已取消导出。');
+    }
+  }
   for (let i = 0; i < pages.length; i++) {
     const r = redact.has(i) ? raster.get(i) : null;
     if (r) {
@@ -611,7 +632,7 @@ export async function addTextLayer(bytes, layers) {
     if (!p) continue;
     for (const w of L.words) {
       if (!w.text) continue;
-      p.drawText(w.text, { x: w.x, y: w.y, size: Math.max(3, w.size), font, color: rgb(0, 0, 0), opacity: 0 });
+      p.drawText(w.text, { x: w.x, y: w.y, rotate:p.getRotation(), size: Math.max(3, w.size), font, color: rgb(0, 0, 0), opacity: 0 });
       n++;
     }
   }

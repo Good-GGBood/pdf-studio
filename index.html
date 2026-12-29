@@ -375,7 +375,7 @@
                 <option value="diag">对角</option>
               </select>
             </div>
-            <div class="srow" title="给另一些页换一句水印：这些页不用上面的文字，改用右边这句（比如封面写「原件」、正文写「副本」）"><span>这些页另有</span><input id="wm-text2" type="text" placeholder="另一句水印（可空）" /><input id="wm-range2" class="rb-inp" style="width:78px" placeholder="如 1,3-5" /></div>
+            <div class="srow" title="给另一些页换一句水印：这些页不用上面的文字，改用右边这句（比如封面写「原件」、正文写「副本」）"><span>这些页另有</span><input id="wm-text2" type="text" placeholder="另一句水印（需指定页）" /><input id="wm-range2" class="rb-inp" style="width:78px" placeholder="如 1,3-5" /></div>
             <div class="srow"><span>图水印</span><input id="iwm-scale" class="rb-inp num" type="number" value="28" min="5" max="80" title="图片水印宽度占页宽的百分比" /><input id="iwm-range" class="rb-inp" style="width:78px" placeholder="全部页" title="图水印只打在这些页，如 1-3,5；留空=全部页（与上方文字水印范围互不影响）" /><input id="iwm-alpha" type="range" min="3" max="60" value="10" title="图片水印透明度" /><i class="val" id="iwm-alpha-v">10%</i></div>
             <div class="srow chk-row"><label class="chk" title="勾上则整页平铺，不勾只在页面正中放一个"><input type="checkbox" id="iwm-repeat" checked /> 图平铺</label><span>角度</span><input id="iwm-angle" class="rb-inp num" type="number" value="-30" min="-90" max="90" title="图片水印倾斜角度" /></div>
             <div class="srow"><span>页码</span><input id="pn-format" class="rb-inp" type="text" value="{n} / {total}" title="页码格式：{n} 页码、{total} 总页数、{page} 物理页序、{label} 页标签" /><input id="pn-start" class="rb-inp num" type="number" value="1" min="0" max="9999" title="起始页码" /><input id="pn-size" class="rb-inp num" type="number" value="10" min="4" max="36" title="页码字号（pt）" /><input id="pn-color" type="color" value="#6b7280" title="页码颜色" /></div>
@@ -804,7 +804,7 @@
               <label class="chk"><input type="checkbox" id="enc-print" checked /> 允许打印</label>
               <label class="chk"><input type="checkbox" id="enc-copy" checked /> 允许复制文字</label>
             </div>
-            <button class="tool big" id="btn-redact" title="把已用黑色白块盖住的页面整页栅格化，原文彻底删除、无法再复制">
+            <button class="tool big" id="btn-redact" title="把带白块的页面遮盖并整页转为图片。请核对成品；其他页不变">
               <svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="12" rx="1.5"/><path d="M5 9h14M11 3v12"/><path d="M9 19h6M12 16v6"/></svg><span>真密文</span>
             </button>
           </div>
@@ -813,10 +813,10 @@
         <div class="group">
           <div class="g-body">
             <div class="srow"><span>关键词</span>
-              <input id="mask-word" class="rb-inp" placeholder="如 身份证号" />
+              <input id="mask-word" class="rb-inp" aria-label="遮盖关键词" aria-describedby="mask-hint" autocomplete="off" placeholder="如 身份证号" />
               <button class="btn" id="btn-maskword">批量遮盖</button>
             </div>
-            <p class="tip">全文搜索该关键词，逐处盖上黑块；再点 <b>真密文</b> 可把原文彻底删掉。</p>
+            <p class="tip" id="mask-hint">按整块文字遮盖。图片或跨文字块的词可能漏检。请逐页检查，再点 <b>真密文</b> 将遮盖页转为图片。普通下载不删除原文。</p>
           </div>
           <div class="g-name">关键词脱敏</div>
         </div>
@@ -996,6 +996,21 @@
 
       <!-- 导出 -->
       <div class="rb-panel" data-panel="export">
+        <section id="output-scope" aria-labelledby="output-heading">
+          <div class="output-line">
+            <strong id="output-heading">选页导出</strong>
+            <button id="output-current">当前页</button>
+            <button id="output-picked">选中页</button>
+            <button id="output-all">全部</button>
+          </div>
+          <input id="output-range" type="text" placeholder="全部页，或输入 1-3, 5、odd、last2" aria-label="要导出的原文页码" aria-describedby="output-count" autocomplete="off"/>
+          <div class="output-line">
+            <span id="output-count" role="status"></span>
+            <button id="output-preview">预览</button>
+            <button id="output-save">下载选页</button>
+          </div>
+          <p>只影响上方的预览和下载。顶部「下载 PDF」仍导出全文。</p>
+        </section>
         <div class="export-sum-bar"><span id="export-sum" class="muted">—</span></div>
         <div class="low-warn" id="export-lowwarn" hidden>
           <div class="lw-row" id="lowwarn-lowrow" hidden>
@@ -1026,16 +1041,16 @@
             <button class="tool big" id="btn-print" title="按当前导出设置排版后直接打印 (Ctrl+P)">
               <svg viewBox="0 0 24 24"><path d="M7 8V3h10v5"/><rect x="4" y="8" width="16" height="8" rx="1.5"/><path d="M7 16h10v5H7z"/></svg><span>打印</span>
             </button>
-            <button class="tool big" id="btn-preview" title="按当前导出设置排一份连续预览，不自动调打印">
+            <button class="tool big" id="btn-preview" title="预览完整输出，可在预览窗口下载同一份 PDF">
               <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10"/><path d="M7 13h7"/><circle cx="17" cy="16" r="2.4"/></svg><span>预览</span>
             </button>
             <button class="tool big" id="btn-diagnose" title="把体检结论拼成一段文字复制，方便发给别人">
               <svg viewBox="0 0 24 24"><path d="M4 5h16v10H4z"/><path d="M8 19h8"/><path d="M12 15v4"/><path d="M8 9h8"/><path d="M8 12h5"/></svg><span>诊断</span>
             </button>
-            <button class="tool big" id="btn-png" title="导出当前页为 PNG 图片">
+            <button class="tool big" id="btn-png" title="按当前页和标注生成 PNG，不受查看缩放影响">
               <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.4"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg><span>导出 PNG</span>
             </button>
-            <button class="tool big" id="btn-copyimg" title="把当前页复制成图片到剪贴板，可直接粘到微信/Word">
+            <button class="tool big" id="btn-copyimg" title="复制当前页和标注为 PNG，可直接粘贴到微信或 Word">
               <svg viewBox="0 0 24 24"><rect x="8" y="3" width="13" height="15" rx="2"/><path d="M5 7v12a2 2 0 0 0 2 2h9"/></svg><span>复制为图片</span>
             </button>
           </div>
@@ -1136,9 +1151,9 @@
               </select>
             </div>
             <div class="srow"><span>范围</span><input id="bates-range" class="rb-inp" style="width:110px" placeholder="全部页，如 3-10" title="贝茨编号只打在这些页，如 3-10；留空=全部页（与上面水印范围互不影响）" /><label class="chk" title="勾上则从范围第一页重新起号（只给正文编号时从 000001 开始），不勾则按物理页序连续编号"><input type="checkbox" id="bates-range-reset" checked /> 重新起号</label></div>
-            <div class="srow srow-2"><span>页码范围</span>
-              <input id="wm-range" class="rb-inp" placeholder="留空=全部，如 1-3,5" />
-              <button class="btn mini" id="btn-range-low" title="把导出范围设成所有低清页（图像等效低于 150 dpi 的扫描页）">只低清页</button>
+            <div class="srow srow-2"><span>水印与页码</span>
+              <input id="wm-range" aria-label="水印与页码的标记范围" title="只决定在哪些页标记，不裁减输出页" class="rb-inp" placeholder="标记范围，留空全部" />
+              <button class="btn mini" id="btn-range-low" title="把水印与页码范围设为低于 150 dpi 的扫描页">只低清页</button>
               <span class="srow-gap">预设</span>
               <select id="preset-list" class="rb-select"><option value="">— 选择 —</option></select>
             </div>
@@ -1385,7 +1400,7 @@
         <p>草稿自动存在本机 IndexedDB，关掉再开可恢复</p>
         <p>「最近文件」保留最近 6 份，点一条直接重开</p>
         <h4>右键菜单</h4>
-        <p>缩略图右键：压 150 dpi / 不印页码 / 去掉页眉页脚 / 复制这几页的文字 / 设为导出范围…</p>
+        <p>缩略图右键：压 150 dpi / 不印页码 / 去掉页眉页脚 / 复制这几页的文字 / 设为选页导出范围…</p>
         <p>范围框右键：全部页 / 奇数页 / 偶数页 / 最后 3 页 / 前 3 页 / 当前页 / 选中的页</p>
         <p>状态栏「页码/贝茨/低清/差异」胶囊右键：快速改设置或恢复</p>
         <h4>说明</h4>

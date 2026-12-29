@@ -316,3 +316,46 @@ input,textarea { caret-color:var(--blue) }
 #ocr-out .ocr-actions .mini { height:30px; padding:0 8px }
 #ocr-out #ocr-download { color:#fff; background:#2858d8; border:none }
 #ocr-out button:disabled { opacity:.5; cursor:default }
+
+#output-scope {
+  flex:none; display:grid; gap:9px; min-width:0; margin:4px 0 10px;
+  padding:12px; border-radius:10px; background:var(--bg); border:1px solid var(--line);
+  color:var(--text); font-size:13px; white-space:normal;
+}
+#output-scope .output-line { display:flex; align-items:center; gap:4px; flex-wrap:wrap }
+#output-heading, #output-count { margin-right:auto }
+#output-heading { font-size:14px }
+#output-scope button {
+  display:inline-flex; align-items:center; height:31px; padding:0 9px; font-size:12px;
+  color:var(--blue); background:var(--panel); border:1px solid var(--line-d); border-radius:6px;
+}
+#output-scope button:hover:enabled { background:var(--blue-l); border-color:var(--blue) }
+#output-scope #output-save { background:#2858d8; color:#fff; border-color:transparent }
+#output-scope #output-save:enabled:hover { background:#1946bf }
+#output-scope button:disabled { opacity:.5; cursor:default }
+#output-scope #output-range {
+  width:100%; height:36px; font-size:14px; padding:0 9px; color:var(--text);
+  background:var(--panel); border:1px solid var(--line-d); border-radius:6px;
+}
+#output-scope #output-range:focus { outline:2px solid var(--blue-l); border-color:var(--blue) }
+#output-scope #output-range[aria-invalid=true] { border-color:#cb5d32 }
+#output-count { font-size:12px; color:var(--text2); font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+#output-count.error { color:#b53d1c; flex-basis:100% }
+.theme-dark #output-count.error { color:#ffab8e }
+#output-scope p { margin:0; line-height:1.6; font-size:12px; color:var(--text3) }
+@media(max-width:460px) {
+  #output-scope { padding:9px }
+  #output-scope button { padding:0 7px }
+  #output-scope #output-range { font-size:16px }
+}
+
+#export-prev-ov, #epz-ov {
+  width:100%; height:100%; border-color:transparent; background:transparent; box-shadow:none;
+}
+#ribbon .rb-body .export-prev { align-items:center; gap:14px; margin-top:9px }
+#ribbon .rb-body .ep-side { gap:8px }
+#ribbon .rb-body .ep-nav .btn { height:28px; width:31px; font-size:16px }
+#ribbon .rb-body .ep-est { color:var(--text3); max-width:100%; white-space:normal }
+#ribbon .rb-body .export-sum-bar { background:var(--bg); border-color:var(--line) }
+#ribbon .rb-body #export-sum { color:var(--text2); overflow-wrap:anywhere }
+#ribbon .rb-body .ep-cap { color:var(--text2); white-space:normal }

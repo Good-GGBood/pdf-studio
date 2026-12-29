@@ -4,6 +4,9 @@ import './navigation.css';
 import './reader.css';
 import './studio.css';
 import './page-manager.css';
+import { checkedPages, outputIndexes, projectRange, gutterTargets, summaryRows, selectThumb } from './export-scope.js';
+import { keywordMask, burnMasks, stripLayout } from './raster-output.js';
+import { openOutputPreview } from './output-preview.js';
 import { initReadAloud } from './read-aloud.js';
 import { initFindPanel } from './find-panel.js';
 import { planSearchEdits } from './search-edits.js';
@@ -310,6 +313,8 @@ $('#saved-remove').addEventListener('click', removeDraft);
 
 /* ================= 文档 ================= */
 function resetDocumentSearch() {
+  $('#output-range').value = '';
+  $('#mask-word').value = '';
   narration.stop();
   if (thumbFilter === 'hit') thumbFilter = 'all';
   finder.reset();
@@ -714,6 +719,7 @@ $('#page-rot')?.addEventListener('click', async () => {
 });
 
 function updateChrome() {
+  updateOutputScope();
   $('#page-count').textContent = S.pages.length;
   $('#page-total').textContent = S.pages.length;
   $('#page-input').max = S.pages.length;
@@ -1664,21 +1670,21 @@ function pageAnnotStats(i) {
   const rows = model.filter((x) => x.type !== 'field' && x.type !== 'link' && x.type !== 'measure');
   return { all: rows.length, open: rows.filter((x) => !x.resolved).length };
 }
+function thumbnailCriteria() {
+  return {
+    stats:pageAnnotStats, bookmarks:S.bookmarks, low:lowPageSet, diff:diffMarks,
+    better:thumbFilter === 'better' ? betterPageSet() : null, hits:searchHitsByPage,
+    noNumber:pnNoPageSet, bates:!!$('#opt-bates')?.checked, misses:batesMisses
+  };
+}
 function applyThumbFilter() {
+  const criteria = thumbnailCriteria();
   const sel = $('#thumb-filter');
   if (sel && sel.value !== thumbFilter) sel.value = thumbFilter;
   let shown = 0;
   $$('#thumb-list .thumb').forEach((el) => {
     const i = +el.dataset.i;
-    const st = pageAnnotStats(i);
-    const keep = thumbFilter === 'all' || (thumbFilter === 'annot' ? st.all > 0
-    : thumbFilter === 'bm' ? S.bookmarks.some((b) => b.page === i)
-    : thumbFilter === 'low' ? lowPageSet.has(i)
-    : thumbFilter === 'diff' ? diffMarks.has(i)
-    : thumbFilter === 'better' ? betterPageSet().has(i)
-    : thumbFilter === 'hit' ? searchHitsByPage.has(i)
-    : thumbFilter === 'nopn' ? pnNoPageSet.has(i)
-    : thumbFilter === 'nobates' ? ($('#opt-bates')?.checked && batesMisses(i)) : st.open > 0);
+    const keep = selectThumb(i,thumbFilter,criteria);
     el.classList.toggle('hidden', !keep);
     if (keep) shown++;
   });
@@ -2067,6 +2073,7 @@ function markActiveThumb() {
 }
 
 function paintThumbSel() {
+  updateOutputScope();
   finder.selectionChanged();
   $$('#thumb-list .thumb').forEach((el) => {
     const selected = S.thumbSel.has(+el.dataset.i);
@@ -2886,8 +2893,9 @@ function rangeErrorOf(sel, total) {
   const el = $(sel);
   if (!el) return { idxs: [], error: '', text: '' };
   const text = (el.value || '').trim();
-  const r = parseRangeEx(text, total);
-  return { idxs: r.idxs, error: r.error, text };
+  if (!total) return {idxs:[],error:'',text};
+  try { return {idxs:checkedPages(text,total),error:'',text}; }
+  catch (e) { return {idxs:[],error:e.message,text}; }
 }
 /* 把记住的范围填回空框；force = 连已有的值也一起覆盖（切换记忆作用域时用） */
 function refillRangeMemo(force) {
@@ -3093,16 +3101,8 @@ function showThumbMenu(x, y, idxs) {
   } });
   items.push({
     text: `把选中的 ${idxs.length} 页设为导出范围`,
-    hint: '填进导出面板的「页码范围」，之后导出/水印/页码都只作用这些页',
-    run: () => {
-      const el = $('#wm-range');
-      if (!el) return;
-      el.value = rangeBrief(idxs, 99);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      document.querySelector('.rb-tab[data-tab="export"]')?.click();
-      toast(`导出范围已设为 ${rangeBrief(idxs, 6)}（共 ${idxs.length} 页）`, 'ok');
-    }
+    hint: '在导出设置中核对页码，预览或下载这几页',
+    run: () => openOutputScope(idxs)
   });
   const allNo = idxs.every((i) => pnNoPageSet.has(i));
   items.push({
@@ -3151,12 +3151,8 @@ function showThumbMenu(x, y, idxs) {
     } });
   }
   if (thumbFilter !== 'all' && S.pages.length) {
-    const keepIdx = S.pages.map((_, i) => i).filter((i) => {
-      const st = pageAnnotStats(i);
-      if (thumbFilter === 'annot') return st.all > 0;
-      if (thumbFilter === 'bm') return S.bookmarks.some((b) => b.page === i);
-      return st.open > 0;
-    });
+    const criteria = thumbnailCriteria();
+    const keepIdx = S.pages.map((_,i) => i).filter(i => selectThumb(i,thumbFilter,criteria));
     if (keepIdx.length) {
       items.push({ text: `导出当前筛选的 ${keepIdx.length} 页 PDF`, run: () => doExport(keepIdx.map((i) => S.pages[i])) });
     }
@@ -3169,8 +3165,10 @@ function showThumbMenu(x, y, idxs) {
 }
 
 $('#btn-extract').addEventListener('click', () => {
-  const idx = parityIdx() || parseRange($('#range-input').value, S.pages.length);
-  if (!idx.length) return toast('范围无效');
+  let idx;
+  try { idx = parityIdx() || checkedPages($('#range-input').value, S.pages.length); }
+  catch (e) { return toast(e.message,'err'); }
+  if (!idx.length) return toast('范围内没有可导出的页','err');
   doExport(idx.map((i) => S.pages[i]));
 });
 
@@ -3576,6 +3574,18 @@ async function bakePdf({ subset = null, preparedMap = null, annot = true, waterm
   saveCurrent();
   const list = subset || S.pages;
   const destinations = preparedMap || pageMapping(S.pages,list);
+  const indexes = preparedMap ? [] : outputIndexes(S.pages,subset);
+  const scope = (selector, label) => {
+    const raw = $(selector).value.trim();
+    return raw ? projectRange(indexes, checkedPages(raw,S.pages.length,label)) : null;
+  };
+  const hasWatermark = watermark && $('#opt-wm').checked && $('#wm-text').value.trim();
+  const hasNumbers = pageno && $('#opt-pn').checked;
+  const marked = hasWatermark || hasNumbers ? scope('#wm-range','水印与页码范围') : null;
+  const alt = hasWatermark && $('#wm-text2').value.trim() && $('#wm-range2').value.trim()
+    ? scope('#wm-range2','第二水印范围') : [];
+  const suppressed = new Set(pnNoPageSet);
+  const withoutNumbers = indexes.flatMap((n,i) => suppressed.has(n) ? [i] : []);
   const dpi = +$('#opt-dpi').value || 3;
   const withAnnot = annot ? (preserveEditable || $('#opt-annots').checked) : false;
   const pages = [];
@@ -3596,7 +3606,7 @@ async function bakePdf({ subset = null, preparedMap = null, annot = true, waterm
       viewW: base.width,
       viewH: base.height,
       model,
-      label: pageLabelTxt[subset ? S.pages.indexOf(spec) : li] || '',
+      label: pageLabelTxt[indexes[li]] || '',
       inkPng: hasInk ? anno.exportInk(model, base.width, base.height, dpi) : null
     });
   }
@@ -3621,7 +3631,7 @@ async function bakePdf({ subset = null, preparedMap = null, annot = true, waterm
         tile: !!$('#wm-tile')?.checked,
         pos: $('#wm-pos')?.value || 'center',
         text2: ($('#wm-text2')?.value || '').trim(),
-        range2: parseRange($('#wm-range2')?.value || '', list.length)
+        range2: alt ?? list.map((_,i) => i)
       }
       : null,
     pageNumber: pageno && $('#opt-pn').checked
@@ -3645,12 +3655,8 @@ async function bakePdf({ subset = null, preparedMap = null, annot = true, waterm
         outline: !!$('#pn-outline')?.checked,
         outlineColor: $('#pn-outline-color')?.value || '#ffffff',
         outlineW: Math.max(0.1, Math.min(2, +$('#pn-outline-w')?.value || 0.5)),
-        noPages: pnNoPagesArr(),
-        // 成对排版的生效范围：留空或全选=不生效
-        pairRange: (() => {
-          const picked = parseRange(($('#pn-pair-range')?.value || '').trim(), list.length);
-          return picked.length && picked.length < list.length ? picked : null;
-        })(),
+        noPages: withoutNumbers,
+        pairRange: scope('#pn-pair-range','成对排版范围'),
         skip: !!$('#pn-skip')?.checked,
         noFirst: !!$('#pn-no-first')?.checked,
         noLast: !!$('#pn-no-last')?.checked,
@@ -3678,10 +3684,7 @@ async function bakePdf({ subset = null, preparedMap = null, annot = true, waterm
       }
       : null,
     // 贝茨自己的页码范围：留空=全部页，与文字水印的 range 互不影响
-    batesRange: (() => {
-      const picked = parseRange($('#bates-range')?.value || '', list.length);
-      return picked.length === list.length ? null : picked;
-    })(),
+    batesRange: pageno && $('#opt-bates')?.checked ? scope('#bates-range','贝茨编号范围') : null,
     cropMarks: !preparedMap && (watermark || pageno) && $('#opt-cropmark')?.checked ? { offsetMm: 3, lenMm: 5 } : null,
     imageWatermark: watermark && S.imgWm
       ? {
@@ -3691,16 +3694,10 @@ async function bakePdf({ subset = null, preparedMap = null, annot = true, waterm
         angle: +($('#iwm-angle')?.value ?? -30),
         scale: Math.max(0.05, (+($('#iwm-scale')?.value ?? 28) || 28) / 100),
         repeat: !!$('#iwm-repeat')?.checked,
-        range: (() => {
-          const picked = parseRange($('#iwm-range')?.value || '', list.length);
-          return picked.length === list.length ? null : picked;
-        })()
+        range: scope('#iwm-range','图片水印范围')
       }
       : null,
-    range: (() => {
-      const picked = parseRange($('#wm-range')?.value || '', list.length);
-      return picked.length === list.length ? null : picked;
-    })(),
+    range: marked,
     meta: docMetaOut(),
     bookmarks: remapBookmarks(S.bookmarks,destinations)
   };
@@ -3732,16 +3729,15 @@ const GUTTER_NAMES = { left: '左侧', right: '右侧', top: '上方', bottom: '
 const WM_POS_NAMES = { center: '居中', corners: '四角', diag: '对角' };
 
 /** 按导出面板的装订边设置处理字节；没勾/毫米为 0 时原样返回 */
-async function gutterBytes(bytes) {
+async function gutterBytes(bytes, indexes = outputIndexes(S.pages)) {
   if (!$('#opt-gutter')?.checked) return { bytes, note: '' };
   const mm = +(document.querySelector('#gutter-mm')?.value || 0);
   if (!(mm > 0)) return { bytes, note: '' };
   const side = document.querySelector('#gutter-side')?.value || 'left';
   const total = S.pages.length;
   const parity = document.querySelector('#gutter-parity')?.value || 'all';
-  let picked = parseRange(document.querySelector('#gutter-range')?.value || '', total);
-  if (parity !== 'all') picked = picked.filter((i) => (parity === 'odd' ? i % 2 === 0 : i % 2 === 1));
-  const only = picked.length && picked.length < total ? picked : null;
+  const only = gutterTargets(indexes, total, $('#gutter-range').value, parity);
+  if (only?.length === 0) return { bytes, note:'（装订边未命中任何输出页）' };
   const g = await T.addGutter(bytes, { side, mm, only });
   if (!g.pages) return { bytes, note: '' };
   const rangeTxt = (document.querySelector('#gutter-range')?.value || '').trim();
@@ -3752,14 +3748,14 @@ async function gutterBytes(bytes) {
 }
 
 /* 导出文件名模板：{name} 原文件名 / {date} 日期 / {time} 时间 / {pages} 页数 / {label} 当前页标签 / {range} 导出范围 */
-function exportFileName(extra = '', nPages = 0) {
+function exportFileName(extra = '', nPages = 0, indexes = null) {
   const stem = baseName(currentName(), '');
   const tpl = ($('#export-name-tpl')?.value || localStorage.getItem('pdfs_export_name') || '').trim();
   if (!tpl) return `${stem}${extra}.pdf`;
   const d = new Date();
   const p2 = (v) => String(v).padStart(2, '0');
   const curLabel = (pageLabelTxt && pageLabelTxt[S.cur]) || String(S.cur + 1);
-  const rngTxt = ($('#wm-range')?.value || '').trim().replace(/[\\/:*?"<>|]+/g, '_') || '全部页';
+  const rngTxt = indexes ? rangeBrief(indexes,12) : '全部页';
   const filled = tpl
     .replace(/\{name\}/g, stem)
     .replace(/\{date\}/g, `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`)
@@ -3771,25 +3767,37 @@ function exportFileName(extra = '', nPages = 0) {
   if (!clean) return `${stem}${extra}.pdf`;
   return /\.[a-z0-9]{2,4}$/i.test(clean) ? clean : `${clean}.pdf`;
 }
-async function doExport(subset) {
+async function doExport(subset = null, preview = false, autoPrint = false) {
   if ($('#btn-export').disabled && S.pages.length) return;
   if (!S.pages.length) return toast('先新建或打开一个文档');
-  const list = subset || S.pages;
+  const list = [...(subset || S.pages)];
   const label = $('#btn-export span');
   const old = label.textContent;
   const bar = $('#export-bar');
   const barI = bar ? bar.querySelector('i') : null;
   $('#btn-export').disabled = true;
   const revision = documentRevision;
+  const original = S.pages.slice();
+  let proof;
+  const assertCurrent = () => {
+    if (revision !== documentRevision || original.length !== S.pages.length || original.some((p,i) => p !== S.pages[i])) {
+      throw new Error('文档或页面已改变，请重新导出。');
+    }
+    if (proof?.closed()) throw new Error('预览已关闭。');
+  };
   try {
+    const indexes = outputIndexes(original,subset);
+    const included = new Set(indexes);
+    if (preview) proof = openOutputPreview(document.body.classList.contains('theme-dark'));
     label.textContent = '导出中…';
     await waitForPageRender(revision);
     saveCurrent();
-    const openN = S.pages.reduce((acc, p) => acc + (p.model || []).filter((m) => m.type !== 'field' && m.type !== 'link' && !m.resolved).length, 0);
-    if ($('#opt-precheck')?.checked) {
+    assertCurrent();
+    const openN = list.reduce((acc, p) => acc + (p.model || []).filter((m) => m.type !== 'field' && m.type !== 'link' && !m.resolved).length, 0);
+    if (!preview && $('#opt-precheck')?.checked) {
       const issues = [];
       if (openN) issues.push(`• 还有 ${openN} 条批注没标「已解决」`);
-      const rngNow = parseRange($('#wm-range')?.value || '', S.pages.length);
+      const rngNow = indexes;
       const lowNow = lowWarnPages(rngNow, S.pages).length;
       if (lowNow) issues.push(`• ${lowNow} 页分辨率不足 150 dpi（打印会糊）`);
       let mixNow = null;
@@ -3798,7 +3806,7 @@ async function doExport(subset) {
       let worseNow = 0;
       for (const [wi, wk] of diffMarks.entries()) {
         if (wk !== 'worse') continue;
-        if (rngNow.length && !rngNow.includes(wi)) continue;
+        if (!included.has(wi)) continue;
         worseNow += 1;
       }
       if (worseNow) issues.push(`• ${worseNow} 页比上次体检变差（缩略图上有红色「差」角标）`);
@@ -3817,18 +3825,25 @@ async function doExport(subset) {
       }
     }
     await waitForPageRender(revision);
+    assertCurrent();
+    saveCurrent();
+    const rows = $('#opt-summary')?.checked ? summaryRows(collectAnnotRows(),indexes) : [];
+    const pageCount = list.length + (rows.length ? 1 : 0);
+    const filename = exportFileName(subset ? '-p' + list.length : '', pageCount, subset ? indexes : null);
     const bytes = await bakePdf({
       subset,
       onProgress: (n, total) => {
+        assertCurrent();
         label.textContent = `导出中 ${n}/${total}`;
         showBar(n, total);
       }
     });
+    assertCurrent();
     let out = bytes;
     let note = '';
     if ($('#opt-shrink')?.checked) {
       label.textContent = '瘦身中…';
-      const r = await T.shrinkImages(bytes, { dpi: +(document.querySelector('#shrink-dpi')?.value || 150) });
+      const r = await T.shrinkImages(bytes, { dpi: +$('#shrink-dpi').value || 150, quality:shrinkQ() });
       if (r.touched && r.bytes.length < bytes.length) {
         out = r.bytes;
         note = `（图片瘦身 ${(bytes.length / 1024).toFixed(0)}KB → ${(out.length / 1024).toFixed(0)}KB，重压 ${r.touched} 张）`;
@@ -3836,40 +3851,58 @@ async function doExport(subset) {
     }
     if ($('#opt-gutter')?.checked) {
       label.textContent = '加装订边…';
-      const gut = await gutterBytes(out);
+      const gut = await gutterBytes(out,indexes);
       out = gut.bytes;
       note += gut.note;
     }
-    if ($('#opt-summary')?.checked) {
-      const rows = collectAnnotRows();
-      if (rows.length) {
-        label.textContent = '附批注清单…';
-        out = await T.appendSummaryPage(out, rows);
-        note += `（附批注清单 ${rows.length} 条）`;
-      }
+    if (rows.length) {
+      label.textContent = '附批注清单…';
+      out = await T.appendSummaryPage(out, rows);
+      note += '（附批注清单 ' + rows.length + ' 条）';
     }
+    assertCurrent();
     // 瘦身/装订边/清单页都会重建文档，页标签最后统一补一次
     if (!subset && pageLabels.length) {
       try { out = await T.setPageLabels(out, pageLabels); } catch { /* 页数对不上就放弃，不拦导出 */ }
     }
-    const suffix = subset ? `-p${list.length}` : '';
-    download(out, exportFileName(suffix, list.length));
+    assertCurrent();
+    if (proof) {
+      const labels = indexes.map(i => [
+        subset ? '原第 ' + (i+1) + ' 页' : '',
+        lowPageSet.has(i) ? '低清 ' + pageDpi(i) + ' dpi' : ''
+      ].filter(Boolean).join(' · '));
+      if (rows.length) labels.push('批注清单');
+      await proof.show(out, filename, labels, autoPrint);
+      if (!proof.closed()) toast('已生成 ' + pageCount + ' 页输出预览' + note, 'ok');
+      return;
+    }
+    download(out,filename);
     const sz = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`);
     const actual = out.length || out.byteLength || 0;
-    const cmp = actual ? (exportEstBytes ? ` · 实际 ${sz(actual)}（预计 ≈ ${sz(exportEstBytes)}）` : ` · ${sz(actual)}`) : '';
-    toast(`已导出 ${list.length} 页${note}${cmp}`, 'ok');
+    const cmp = actual ? (!subset && exportEstBytes ? ` · 实际 ${sz(actual)}（预计 ≈ ${sz(exportEstBytes)}）` : ` · ${sz(actual)}`) : '';
+    toast(`已导出 ${pageCount} 页${note}${cmp}`, 'ok');
     {
-      const rngDone = parseRange($('#wm-range')?.value || '', S.pages.length);
-      const exportedN = list.length;
-      const markedN = subset ? exportedN : (rngDone.length || exportedN);
-      const lowDone = lowWarnPages(rngDone, S.pages).length;
-      let mixDone = 0;
-      try { mixDone = (await rangeSizeMix(rngDone, S.pages)).diff; } catch { mixDone = 0; }
-      const skippedN = subset ? 0 : Math.max(0, S.pages.length - exportedN);
-      const markedPages = subset ? list.map((pg) => S.pages.indexOf(pg)).filter((k) => k >= 0) : (rngDone.length ? rngDone : null);
-      showExportDone({ pages: exportedN, marked: markedN, markedPages, actual, est: exportEstBytes, skipped: skippedN, low: lowDone, mix: mixDone, annots: openN });
+      const marked = new Set();
+      for (const [enabled,selector] of [
+        [$('#opt-wm').checked && $('#wm-text').value.trim() || $('#opt-pn').checked,'#wm-range'],
+        [$('#opt-wm').checked && $('#wm-text2').value.trim() && $('#wm-range2').value.trim(),'#wm-range2'],
+        [S.imgWm, '#iwm-range'], [$('#opt-bates').checked,'#bates-range']
+      ]) {
+        if (!enabled) continue;
+        for (const k of parseRange($(selector).value,S.pages.length)) if (included.has(k)) marked.add(k);
+      }
+      const low = lowWarnPages(indexes,S.pages).length;
+      let mix = 0;
+      try { mix = (await rangeSizeMix(indexes,S.pages)).diff; } catch {}
+      if (revision !== documentRevision) return;
+      showExportDone({ pages:pageCount, marked:marked.size, markedPages:[...marked], actual,
+        est:subset ? 0 : exportEstBytes, skipped:original.length-list.length, low, mix, annots:openN });
     }
-  } catch (e) { fail(e, '导出失败'); } finally {
+  } catch (e) {
+    if (proof?.closed()) return;
+    proof?.close();
+    fail(e, preview ? '预览失败' : '导出失败');
+  } finally {
     $('#btn-export').disabled = false;
     if (bar) setTimeout(() => { bar.hidden = true; if (barI) barI.style.width = '0%'; }, 700);
     label.textContent = old;
@@ -3897,7 +3930,7 @@ function paintNamePreview() {
   const tpl = ($('#export-name-tpl')?.value || '').trim();
   if (!tpl) { el.hidden = true; return; }
   el.hidden = false;
-  el.textContent = `最终文件名：${exportFileName('', S.pages.length || 0)}`;
+  el.textContent = `最终文件名：${exportFileName('', S.pages.length + ($('#opt-summary').checked && collectAnnotRows().length ? 1 : 0))}`;
 }
 (function initNamePreview() {
   const el = $('#export-name-tpl');
@@ -3905,6 +3938,51 @@ function paintNamePreview() {
   el.addEventListener('input', paintNamePreview);
   el.addEventListener('change', paintNamePreview);
 })();
+
+// Deliberately separate page selection from the persistent decoration ranges.
+// Nothing typed here can silently change Ctrl+S or the next document.
+function updateOutputScope() {
+  const field = $('#output-range'), status = $('#output-count');
+  let pages, message = '';
+  if (S.pages.length) {
+    try { pages = checkedPages(field.value,S.pages.length,'页码'); }
+    catch (e) { message = e.message; }
+  }
+  field.setAttribute('aria-invalid', String(!!message));
+  status.classList.toggle('error', !!message);
+  status.textContent = message || (pages ? '正文 ' + pages.length + ' / ' + S.pages.length + ' 页' : '尚未打开文档');
+  $('#output-picked').disabled = !S.thumbSel.size;
+  $('#output-save').textContent = field.value.trim() ? '下载选页' : '下载全文';
+  $('#output-preview').disabled = $('#output-save').disabled = !pages || $('#btn-export').disabled;
+  return pages;
+}
+function setOutputPages(indexes) {
+  $('#output-range').value = indexes ? rangeToText(indexes) : '';
+  updateOutputScope();
+}
+function openOutputScope(indexes) {
+  if (indexes) setOutputPages(indexes);
+  $('#tab-export').click();
+  $('#ribbon-export .office-details[aria-controls="tool-panel"]').click();
+  $('#output-range').focus();
+  $('#output-range').select();
+}
+function scopedExport(preview) {
+  const pages = updateOutputScope();
+  if (!pages) return;
+  const subset = $('#output-range').value.trim() ? pages.map(i => S.pages[i]) : null;
+  void doExport(subset, preview);
+}
+$('#output-range').oninput = updateOutputScope;
+$('#output-range').onkeydown = e => {
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); scopedExport(true); }
+};
+$('#output-current').onclick = () => setOutputPages([S.cur]);
+$('#output-picked').onclick = () => { if (S.thumbSel.size) setOutputPages([...S.thumbSel]); };
+$('#output-all').onclick = () => setOutputPages(null);
+$('#output-save').onclick = () => scopedExport(false);
+$('#output-preview').onclick = () => scopedExport(true);
+new MutationObserver(updateOutputScope).observe($('#btn-export'), { attributes:true, attributeFilter:['disabled'] });
 
 function initExportRange() {
   const el = $('#wm-range');
@@ -3941,26 +4019,7 @@ $('#font-input').addEventListener('change', async (e) => {
 });
 
 $('#btn-copyimg').addEventListener('click', () => copyPageImage());
-$('#btn-png').addEventListener('click', async () => {
-  if (!S.pages.length) return toast('先新建或打开一个文档');
-  saveCurrent();
-  try {
-    const pdfCv = $('#pdf-canvas');
-    const c = document.createElement('canvas');
-    c.width = pdfCv.width;
-    c.height = pdfCv.height;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.drawImage(pdfCv, 0, 0);
-    const low = anno.canvas && anno.canvas.lowerCanvasEl;
-    if (low) ctx.drawImage(low, 0, 0, c.width, c.height);
-    ctx.drawImage($('#anno-canvas'), 0, 0, c.width, c.height);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
-    download(blob, baseName(currentName(), `-p${S.cur + 1}.png`));
-    toast('已导出 PNG', 'ok');
-  } catch (e) { fail(e, '导出 PNG 失败'); }
-});
+$('#btn-png').addEventListener('click', () => exportPageImage(S.cur,false));
 
 /* ================= 搜索 ================= */
 const escHtml = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -3972,6 +4031,11 @@ function applySearchEdits(rows, byPage, replacement) {
   saveCurrent();
   const { staged, changed } = planSearchEdits(rows, byPage, S.pages, replacement);
   if (!changed) return 0;
+  commitAnnotations(staged);
+  return changed;
+}
+
+function commitAnnotations(staged) {
   for (const [i, { before, additions }] of staged) {
     if (!additions.length) continue;
     const spec = S.pages[i];
@@ -3993,7 +4057,6 @@ function applySearchEdits(rows, byPage, replacement) {
   }
   refreshBadges();
   markDirty();
-  return changed;
 }
 
 const finder = initFindPanel({
@@ -4208,11 +4271,12 @@ async function updateExportSum() {
   const list = S.pages;
   if (!list.length) { el.textContent = '还没有文档。新建或打开一个 PDF 后这里会显示导出摘要。'; return; }
   const rng = parseRange($('#wm-range')?.value || '', list.length);
-  /* 导出页数 = 全部页；「范围」只决定水印/页码/贝茨打在哪几页，别把两件事混成一个数 */
-  const n = list.length;
+  // 全文输出页数包括附加的批注清单，独立于水印作用范围。
+  const n = list.length + ($('#opt-summary').checked && collectAnnotRows().length ? 1 : 0);
   const rngTxt = ($('#wm-range')?.value || '').trim();
-  refreshLowWarn(rng, list);
-  const spec = list[(rng[0] || 1) - 1] || list[0];
+  const allPages = list.map((_,i) => i);
+  refreshLowWarn(allPages, list);
+  const spec = list[0];
   const seq = ++exportSumSeq;
   let size = '';
   try {
@@ -4243,7 +4307,7 @@ async function updateExportSum() {
   }
   if ($('#opt-summary')?.checked) {
     let rows = 0;
-    try { rows = collectAnnotRows(true).length; } catch { rows = 0; }
+    try { rows = collectAnnotRows().length; } catch { rows = 0; }
     extras.push(`批注清单 ${rows} 条`);
   }
   if ($('#opt-shrink')?.checked) extras.push('图片瘦身');
@@ -4262,22 +4326,22 @@ async function updateExportSum() {
     if (do2) parts.push(`纸型 ${do2}`);
     extras.push(`差异 ${diffMarks.size} 页（${parts.join(' · ')}）`);
   }
-  const rotPages = (rng.length ? rng : list.map((_, i) => i)).filter((i) => S.pages[i] && S.pages[i].extraRot);
+  const rotPages = allPages.filter((i) => S.pages[i] && S.pages[i].extraRot);
   exportRotPages = rotPages;
   el.textContent = '';
   const pgSpan = document.createElement('span');
   pgSpan.id = 'export-pages-jump';
   pgSpan.className = 'ex-jump';
-  pgSpan.textContent = `将导出 ${n} 页`;
+  pgSpan.textContent = '全文输出 ' + n + ' 页';
   paintNamePreview();
-  pgSpan.title = '点一下填写导出页码范围';
+  pgSpan.title = '点一下填写选页导出范围';
   el.appendChild(pgSpan);
-  if (rng.length && rng.length < list.length) {
+  if (rng.length && rng.length < list.length && ($('#opt-wm').checked || $('#opt-pn').checked)) {
     const markSpan = document.createElement('span');
     markSpan.id = 'export-mark-jump';
     markSpan.className = 'ex-jump';
     markSpan.textContent = `打标 ${rng.length} 页`;
-    markSpan.title = `水印/页码/贝茨只打在第 ${rngTxt} 页；真要只导出几页，用缩略图右键「导出选中 N 页」`;
+    markSpan.title = '水印与页码标记范围：' + rngTxt + '；贝茨编号单独设置';
     el.appendChild(document.createTextNode(' · '));
     el.appendChild(markSpan);
   }
@@ -4336,7 +4400,7 @@ async function updateExportSum() {
     sp.title = goKey ? `${hintTxt ? hintTxt + '　' : ''}点一下去设置「${goKey}」` : t;
     el.appendChild(sp);
   });
-  exportNameCur = exportFileName(rng.length ? `-p${n}` : '', n);
+  exportNameCur = exportFileName('', n);
   const nm = document.createElement('span');
   nm.id = 'export-name-jump';
   nm.className = 'ex-jump';
@@ -4435,7 +4499,7 @@ async function updateExportSum() {
     });
     bar.appendChild(tg);
   }
-  exportPrevPages = (rng.length ? rng : list.map((_, i) => i)).map((i) => i + 1);
+  exportPrevPages = allPages.map(i => i + 1);
   if (exportPrevAt >= exportPrevPages.length) exportPrevAt = 0;
   updateExportPrev();
 }
@@ -4855,11 +4919,11 @@ async function updateExportPrev() {
       cap.textContent = `第 ${pageNo} 页 · ${mmW}×${mmH}mm${nAn ? ` · ${nAn} 条批注` : ''}`;
       cap.title = `第 ${pageNo} 页 · ${Math.round(vp.width)}×${Math.round(vp.height)} pt`;
     }
-    await V.renderPage(page, cv, scale, rot, 2);
-    paintPreviewAnnots(page, spec, scale, 2);
+    await renderProofThumbnail(page,spec,scale,rot,cv,$('#export-prev-ov'),() => seq === exportPrevSeq);
+    if (seq !== exportPrevSeq) return;
     estimateSize(page, rot, pageNo);
   } catch {
-    if (cap) cap.textContent = '预览不可用';
+    if (seq === exportPrevSeq && cap) cap.textContent = '预览不可用';
   }
 }
 
@@ -4879,78 +4943,23 @@ function setEpOrig(v) {
   }
   updateExportPrev();
 }
-function paintPreviewAnnots(page, spec, scale, dpr = 2, target = null, baseCv = null) {
-  const ov = target || $('#export-prev-ov');
-  if (!ov) return;
-  const base = baseCv || (target ? null : $('#export-prev'));
-  if (base) { ov.width = base.width; ov.height = base.height; }
-  const g = ov.getContext('2d');
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, ov.width, ov.height);
-  epMarkHit = null;
-  /* 正在编辑的那一页用画布上的实时模型，别用还没保存回去的旧数据 */
-  const live = S.pages.indexOf(spec) === S.cur && anno ? anno.serialize() : null;
-  const model = live || spec?.model || [];
-  if (!ov.width) return;
-  const rot = normRot(page.rotate + (spec.extraRot || 0));
-  const vp1 = page.getViewport({ scale: 1, rotation: rot });
-  const t = vp1.transform;
-  const H = page.view[3] - page.view[1];
-  const s = ov.width / vp1.width;
-  const P = (x, y) => [(t[0] * x + t[2] * (H - y) + t[4]) * s, (t[1] * x + t[3] * (H - y) + t[5]) * s];
-  for (const md of ((!epOrig && epAnnotsOn()) ? model : [])) {
-    const col = md.color || '#e11d48';
-    g.globalAlpha = md.opacity ?? 1;
-    g.strokeStyle = col;
-    g.fillStyle = col;
-    g.lineWidth = Math.max(1, (md.width || 1) * s * 0.7);
-    if (md.type === 'whiteout') {
-      const a = P(md.x, md.y);
-      const b = P(md.x + md.w, md.y + md.h);
-      g.globalAlpha = 1;
-      g.fillStyle = md.color || '#ffffff';
-      g.fillRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
-    } else if (md.type === 'rect') {
-      const a = P(md.x, md.y);
-      const b = P(md.x + md.w, md.y + md.h);
-      const x = Math.min(a[0], b[0]);
-      const y = Math.min(a[1], b[1]);
-      const w = Math.abs(b[0] - a[0]);
-      const hh = Math.abs(b[1] - a[1]);
-      if (md.fill) g.fillRect(x, y, w, hh); else g.strokeRect(x, y, w, hh);
-    } else if (md.type === 'ellipse') {
-      const c2 = P(md.x + md.w / 2, md.y + md.h / 2);
-      g.beginPath();
-      g.ellipse(c2[0], c2[1], Math.abs(md.w / 2) * s, Math.abs(md.h / 2) * s, 0, 0, Math.PI * 2);
-      if (md.fill) g.fill(); else g.stroke();
-    } else if (md.type === 'mark') {
-      const yy = md.y + (md.kind === 'strike' ? md.h * 0.55 : md.h * 0.92);
-      const a = P(md.x, yy);
-      const b = P(md.x + md.w, yy);
-      g.beginPath();
-      g.moveTo(a[0], a[1]);
-      g.lineTo(b[0], b[1]);
-      g.stroke();
-    } else if (Array.isArray(md.points) && md.points.length) {
-      if (md.type === 'highlight') {
-        g.globalAlpha = md.opacity ?? 0.35;
-        g.lineWidth = Math.max(2, (md.width || 8) * s * 0.7);
-      }
-      g.beginPath();
-      md.points.forEach((p, i) => {
-        const q = P(p.x, p.y);
-        if (i) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]);
-      });
-      g.stroke();
-    } else if (md.type === 'text') {
-      const a = P(md.x, md.y);
-      const fs = Math.max(6, (md.fontSize || 12) * s);
-      g.font = `${fs}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
-      g.fillText(String(md.text || ''), a[0], a[1] + fs * 0.9);
-    }
+// Render on detached surfaces; rapid paging must not overwrite a newer
+// preview or ask PDF.js to render two tasks onto the same canvas.
+async function renderProofThumbnail(page, spec, scale, rot, cv, ov, current) {
+  const bitmap = document.createElement('canvas');
+  await V.renderPage(page,bitmap,scale,rot,2);
+  if (!current()) return;
+  const vp = page.getViewport({scale:1,rotation:rot});
+  if (!epOrig && epAnnotsOn() && $('#opt-annots').checked) {
+    const model = anno.pageId === spec.id ? anno.serialize() : spec.model || [];
+    await anno.paintPreview(bitmap,model,vp.width,vp.height);
   }
-  g.globalAlpha = 1;
-  paintPreviewExtras(g, pageNoOf(spec), ov, page);
+  if (!current()) return;
+  cv.width = ov.width = bitmap.width;
+  cv.height = ov.height = bitmap.height;
+  cv.getContext('2d').drawImage(bitmap,0,0);
+  epMarkHit = null;
+  paintPreviewExtras(ov.getContext('2d'),pageNoOf(spec),ov,page);
 }
 
 /* 水印 / 页码 / 贝茨是导出时才画在纸上的，预览里按当前选项示意一遍，
@@ -4974,11 +4983,14 @@ function paintPreviewExtras(g, pageNo, ov, page = null) {
   const total = S.pages.length;
   const W = ov.width;
   const H = ov.height;
-  const wmAltRange = parseRange(($('#wm-range2')?.value || '').trim(), total);
+  const markRange = parseRange($('#wm-range').value,total);
+  const markIndex = markRange.indexOf(pageNo-1);
+  const altRaw = $('#wm-range2').value.trim();
+  const wmAltRange = altRaw ? parseRange(altRaw,total) : [];
   const wmAltText = ($('#wm-text2')?.value || '').trim();
   const wmAltHit = !!(wmAltText && wmAltRange.includes(pageNo - 1));
   const wmText = wmAltHit ? wmAltText : ($('#wm-text')?.value || '').trim();
-  if (wmText && $('#opt-wm')?.checked) {
+  if ((markIndex >= 0 || wmAltHit) && wmText && $('#wm-text').value.trim() && $('#opt-wm')?.checked) {
     const size = +($('#wm-size')?.value || 36);
     const alpha = (+($('#wm-alpha')?.value || 12)) / 100;
     const angle = +($('#wm-angle')?.value ?? 45);
@@ -5015,7 +5027,7 @@ function paintPreviewExtras(g, pageNo, ov, page = null) {
   /* 图片水印：和导出用同一套参数（宽度百分比 / 透明度 / 角度 / 平铺 / 页码范围） */
   syncIwmImg();
   const iwmRange = parseRange(($('#iwm-range')?.value || '').trim(), total);
-  const iwmIn = !iwmRange.length || iwmRange.includes(pageNo - 1);
+  const iwmIn = iwmRange.includes(pageNo - 1);
   if (S.imgWm && iwmImg && iwmImg.naturalWidth && iwmIn) {
     const pct = Math.max(5, +($('#iwm-scale')?.value ?? 28) || 28) / 100;
     const alpha = Math.max(0.03, (+($('#iwm-alpha')?.value ?? 10) || 10) / 100);
@@ -5067,24 +5079,24 @@ function paintPreviewExtras(g, pageNo, ov, page = null) {
     g.restore();
   }
   const start = Math.max(0, +($('#pn-start')?.value ?? 1) || 0);
-  const pnFrom = pnFromIdx();
+  const pnFrom = Math.min(pnFromIdx(), Math.max(0,markRange.length-1));
   const pnSkipOn = !!$('#pn-skip')?.checked;
-  const n = pnSkipOn ? pageNo - 1 + start : pageNo - 1 - pnFrom + start;
-  const totalN = Math.max(start, pnSkipOn ? total + start - 1 : total - pnFrom + start - 1);
+  const n = markIndex - (pnSkipOn ? 0 : pnFrom) + start;
+  const totalN = Math.max(start, markRange.length - (pnSkipOn ? 0 : pnFrom) + start - 1);
   const pnPar = $('#pn-parity')?.value || 'all';
   const parHit = pnPar === 'all' || (pnPar === 'odd' ? (pageNo - 1) % 2 === 0 : (pageNo - 1) % 2 === 1);
   const pnNoFirst = !!$('#pn-no-first')?.checked;
   const pnNoLast = !!$('#pn-no-last')?.checked;
-  const pnMuted = (pnNoFirst && pageNo === 1) || (pnNoLast && pageNo === total);
+  const pnMuted = (pnNoFirst && markIndex === 0) || (pnNoLast && markIndex === markRange.length-1);
   const pnNoThis = pnNoPageSet.has(pageNo - 1);
   const pairRng = parseRange(($('#pn-pair-range')?.value || '').trim(), total);
   const pairNarrow = pairRng.length > 0 && pairRng.length < total;
   const pairOut = pairNarrow && !pairRng.includes(pageNo - 1);
-  if ($('#opt-pn')?.checked && parHit && pageNo - 1 >= pnFrom && !pnMuted && !pnNoThis && !pairOut) {
+  if ($('#opt-pn')?.checked && parHit && markIndex >= pnFrom && !pnMuted && !pnNoThis && !pairOut) {
     const fmt = ($('#pn-format')?.value || '').trim() || '{n} / {total}';
     const pnStyle = $('#pn-style')?.value || 'arabic';
     const styleTag = { arabic: '数字', cn: '中文', roman: '罗马', 'roman-lower': '小写罗马', alpha: '字母' }[pnStyle] || '';
-    const txt = fmt.replace(/\{n\}/g, fmtPageNo(n, pnStyle)).replace(/\{total\}/g, fmtPageNo(totalN, pnStyle)).replace(/\{label\}/g, pageLabelTxt[pageNo - 1] || fmtPageNo(n, pnStyle)) + (pnStyle === 'arabic' ? '' : ` · ${styleTag}`);
+    const txt = fmt.replace(/\{page\}/g, String(pageNo)).replace(/\{n\}/g, fmtPageNo(n, pnStyle)).replace(/\{total\}/g, fmtPageNo(totalN, pnStyle)).replace(/\{label\}/g, pageLabelTxt[pageNo - 1] || fmtPageNo(n, pnStyle)) + (pnStyle === 'arabic' ? '' : ` · ${styleTag}`);
     const posRaw = $('#pn-pos')?.value || 'bottom-center';
     let pos = posRaw === 'mirror' ? ((pageNo - 1) % 2 === 0 ? 'bottom-right' : 'bottom-left')
       : posRaw === 'book' ? ((pageNo - 1) % 2 === 0 ? 'bottom-center' : 'top-center') : posRaw;
@@ -5146,7 +5158,7 @@ function paintPreviewExtras(g, pageNo, ov, page = null) {
   }
   const batesRng = parseRange(($('#bates-range')?.value || '').trim(), total);
   const batesNarrow = batesRng.length && batesRng.length < total;
-  const batesIn = (!batesNarrow || batesRng.includes(pageNo - 1)) && !pairOut;
+  const batesIn = batesRng.includes(pageNo - 1) && !($('#opt-pn').checked && pairOut);
   if ($('#opt-bates')?.checked && batesIn) {
     const prefix = ($('#bates-prefix')?.value || '').trim();
     const bstart = +($('#bates-start')?.value || 1) || 1;
@@ -5227,7 +5239,7 @@ function paintPreviewExtras(g, pageNo, ov, page = null) {
     g.restore();
   }
   /* 左上角标一下文字水印的实际参数，核对字号/角度时不用回头翻设置 */
-  if (wmText && $('#opt-wm')?.checked) {
+  if ((markIndex >= 0 || wmAltHit) && wmText && $('#wm-text').value.trim() && $('#opt-wm')?.checked) {
     const wSize = +($('#wm-size')?.value || 36);
     const wAng = +($('#wm-angle')?.value ?? 45);
     const wTile = $('#wm-tile')?.checked ? '平铺' : '居中';
@@ -5241,12 +5253,13 @@ function paintPreviewExtras(g, pageNo, ov, page = null) {
     g.restore();
   }
   /* 装订边与裁切标记：按 pt 换算成预览像素，示意最终页面长什么样 */
-  const pw = page ? page.getViewport({ scale: 1 }).width : 595;
+  const proofRotation = page ? normRot(page.rotate + (S.pages[pageNo-1]?.extraRot || 0)) : 0;
+  const pw = page ? page.getViewport({ scale:1, rotation:proofRotation }).width : 595;
   const k = W / (pw || 595);
   const MM2PT = 2.8346456693;
   /* 左下角标本页尺寸（按当前旋转后的视口算，单位 mm） */
   if (page) {
-    const vpS = page.getViewport({ scale: 1 });
+    const vpS = page.getViewport({ scale:1, rotation:proofRotation });
     const mmW = Math.round((vpS.width * 25.4) / 72);
     const mmH = Math.round((vpS.height * 25.4) / 72);
     g.save();
@@ -5265,7 +5278,7 @@ function paintPreviewExtras(g, pageNo, ov, page = null) {
     const side = sideRaw === 'alternate' ? ((pageNo - 1) % 2 === 0 ? 'left' : 'right') : sideRaw;
     const gutRange = parseRange(($('#gutter-range')?.value || '').trim(), total);
     const gutPar = $('#gutter-parity')?.value || 'all';
-    const gutIn = (!gutRange.length || gutRange.includes(pageNo - 1))
+    const gutIn = gutRange.includes(pageNo - 1)
       && (gutPar === 'all' || (gutPar === 'odd' ? (pageNo - 1) % 2 === 0 : (pageNo - 1) % 2 === 1));
     if (mm > 0 && gutIn) {
       const gw = Math.max(2, mm * MM2PT * k);
@@ -5508,18 +5521,29 @@ async function setDocument(bytes, name) {
 }
 
 /** 把烘焙后的 PDF 每页渲染成图片 */
+async function canvasBlob(cv, mime = 'image/png', quality) {
+  const blob = await new Promise(resolve => cv.toBlob(resolve,mime,quality));
+  if (!blob) throw new Error('生成图片失败，请降低分辨率后重试。');
+  return blob;
+}
+
 async function pagesToImages(bytes, { scale = 1.5, mime = 'image/png', quality } = {}) {
   const pdf = await V.openDocument(bytes);
+  const cv = document.createElement('canvas');
   const out = [];
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const vp = page.getViewport({ scale: 1 });
-    const cv = document.createElement('canvas');
-    await V.renderPage(page, cv, scale, 0, 1);
-    const blob = await new Promise((res) => cv.toBlob(res, mime, quality));
-    out.push({ bytes: new Uint8Array(await blob.arrayBuffer()), w: vp.width, h: vp.height });
+  try {
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const vp = page.getViewport({ scale: 1 });
+      await V.renderPage(page, cv, scale, page.rotate, 1);
+      const blob = await canvasBlob(cv, mime, quality);
+      out.push({ bytes: new Uint8Array(await blob.arrayBuffer()), w: vp.width, h: vp.height });
+    }
+    return out;
+  } finally {
+    cv.width = 0;
+    await V.disposeDocument(pdf);
   }
-  return out;
 }
 
 const needDoc = () => { if (!S.pages.length) { toast('先新建或打开一个文档'); return false; } return true; };
@@ -5762,7 +5786,7 @@ $('#btn-2img').addEventListener('click', async () => {
     const scale = +$('#img2zip-scale').value || 2;
     const byDoc = $('#img2zip-folder').checked;
     const rngRaw = ($('#img2zip-range')?.value || '').trim();
-    const rngIdx = rngRaw ? parseRangeEx(rngRaw, S.pages.length).idxs : null;
+    const rngIdx = rngRaw ? checkedPages(rngRaw,S.pages.length,'图片导出范围') : null;
     if (rngIdx && !rngIdx.length) return toast('范围「' + rngRaw + '」里没有可导出的页', 'warn');
     const picked = rngIdx ? rngIdx.map((i) => S.pages[i]) : null;
     const imgs = await pagesToImages(await bakePdf(picked ? { subset: picked } : {}), { scale, mime, quality: 0.92 });
@@ -5920,9 +5944,8 @@ async function textOfPages(idxs, opts = {}) {
 }
 
 function textRange() {
-  const { text, idxs, error } = rangeErrorOf('#txt-range', S.pages.length);
-  if (error) throw new Error(error + '，请修正提取范围。');
-  if (!idxs.length) throw new Error('范围里没有可提取的页。');
+  const text = $('#txt-range').value.trim();
+  const idxs = checkedPages(text,S.pages.length,'文字提取范围');
   return { text, idxs };
 }
 
@@ -7491,6 +7514,7 @@ $('#btn-preset-del').addEventListener('click', () => {
   toast(`已删除「${p.name}」`, 'ok');
 });
 $('#btn-export-reset')?.addEventListener('click', () => {
+  setOutputPages(null);
   try { localStorage.removeItem(EXPORT_CFG_KEY); } catch {}
   if (DEFAULT_EXPORT_CFG) applyExportCfg(DEFAULT_EXPORT_CFG);
   try { updateExportSum(); updateExportPrev(); } catch {}
@@ -7528,93 +7552,140 @@ $('#btn-split-bm').addEventListener('click', async () => {
 
 $('#btn-longimg').addEventListener('click', async () => {
   if (!needDoc()) return;
+  const revision = documentRevision;
+  let pdf;
+  const out = document.createElement('canvas'), cv = document.createElement('canvas');
   try {
-    const pdf = await V.openDocument(await bakePdf());
-    const cvs = [];
+    pdf = await V.openDocument(await bakePdf());
+    const sizes = [];
     for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const cv = document.createElement('canvas');
-      await V.renderPage(page, cv, 2, 0, 1);
-      cvs.push(cv);
+      sizes.push((await pdf.getPage(i)).getViewport({scale:1}));
     }
-    const gap = 12;
-    const W = Math.max(...cvs.map((c) => c.width));
-    const H = cvs.reduce((s, c) => s + c.height, 0) + gap * (cvs.length - 1);
-    const out = document.createElement('canvas');
-    out.width = W;
-    out.height = H;
+    const layout = stripLayout(sizes);
+    out.width = layout.width;
+    out.height = layout.height;
     const cx = out.getContext('2d');
     cx.fillStyle = '#fff';
-    cx.fillRect(0, 0, W, H);
+    cx.fillRect(0, 0, out.width, out.height);
     let y = 0;
-    for (const c of cvs) {
-      cx.drawImage(c, Math.round((W - c.width) / 2), y);
-      y += c.height + gap;
+    for (const [i, size] of layout.pages.entries()) {
+      if (revision !== documentRevision) return;
+      const page = await pdf.getPage(i+1);
+      await V.renderPage(page, cv, layout.scale, page.rotate, 1);
+      cx.drawImage(cv, Math.floor((out.width-size.width)/2), y, size.width, size.height);
+      y += size.height + layout.gap;
     }
-    const blob = await new Promise((res) => out.toBlob(res, 'image/png'));
+    const blob = await canvasBlob(out);
+    if (revision !== documentRevision) return;
     download(blob, baseName(currentName(), '-长图.png'));
-    toast(`已拼成 ${cvs.length} 页长图`, 'ok');
+    toast('已拼成 ' + pdf.numPages + ' 页长图 · ' + out.width + ' × ' + out.height + ' px' +
+      (layout.scale < 2 ? '（已适当缩小）' : ''), 'ok');
   } catch (e) { fail(e, '生成失败'); }
+  finally {
+    out.width = cv.width = 0;
+    await V.disposeDocument(pdf);
+  }
 });
 
 $('#btn-redact').addEventListener('click', async () => {
   if (!needDoc()) return;
-  saveCurrent();
-  const dark = [];
-  S.pages.forEach((sp, i) => {
-    if ((sp.model || []).some((m) => m.type === 'whiteout')) dark.push(i);
-  });
-  if (!dark.length) return toast('先用「白块」把要隐藏的内容盖住，再点这里生成真密文', 'err');
+  const revision = documentRevision;
+  const cv = document.createElement('canvas');
+  let pdf;
   try {
+    await waitForPageRender(revision);
+    saveCurrent();
+    const change = changeRevision;
+    const targets = new Map();
+    S.pages.forEach((sp,i) => {
+      const masks = (sp.model || []).filter(m => m.type === 'whiteout');
+      if (masks.length) targets.set(i, masks.map(m => ({...m})));
+    });
+    if (!targets.size) return toast('先用「白块」把要隐藏的内容盖住，再点这里生成真密文', 'err');
+    const ensureCurrent = () => {
+      if (revision !== documentRevision || change !== changeRevision) throw new Error('文档已更改，请重新检查遮盖位置。');
+    };
     const baked = await bakePdf();
-    const pdf = await V.openDocument(baked);
+    ensureCurrent();
+    pdf = await V.openDocument(baked);
     const raster = new Map();
-    for (const i of dark) {
+    for (const [i, masks] of targets) {
+      ensureCurrent();
       const page = await pdf.getPage(i + 1);
       const vp = page.getViewport({ scale: 1 });
-      const cv = document.createElement('canvas');
-      await V.renderPage(page, cv, 2, 0, 1);
-      const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
+      await V.renderPage(page, cv, 2, page.rotate, 1);
+      burnMasks(cv, vp, masks);
+      const blob = await canvasBlob(cv);
       raster.set(i, { bytes: new Uint8Array(await blob.arrayBuffer()), w: vp.width, h: vp.height });
     }
-    const out = await T.redactPages(baked, new Set(dark), raster);
+    const out = await T.redactPages(baked, new Set(targets.keys()), raster);
+    ensureCurrent();
     download(out, baseName(currentName(), '-密文.pdf'));
-    toast(`第 ${dark.map((i) => i + 1).join('、')} 页已整页栅格化，原文无法再复制或搜索`, 'ok');
+    toast('已将 ' + targets.size + ' 页遮盖并转为图片，请打开成品核对遮盖位置。', 'ok');
   } catch (e) { fail(e, '密文化失败'); }
+  finally {
+    cv.width = 0;
+    await V.disposeDocument(pdf);
+  }
 });
 
-$('#btn-ocrpdf').addEventListener('click', async () => {
+async function addOcrLayer(all) {
   if (!needDoc()) return;
-  saveCurrent();
-  const idx = S.cur;
-  const baked = await bakePdf();
-  const pdf = await V.openDocument(baked);
-  const page = await pdf.getPage(idx + 1);
-  const vp = page.getViewport({ scale: 1 });
-  const cv = document.createElement('canvas');
-  const K = 2;
-  await V.renderPage(page, cv, K, 0, 1);
+  const controls = [$('#btn-ocrpdf'), $('#btn-ocrall')];
+  if (controls.some(el => el.disabled)) return;
+  const label = controls[+all].querySelector('span');
+  const old = label.textContent;
   const lang = $('#ocr-lang').value || 'chi_sim+eng';
-  toast('正在识别当前页…');
+  const revision = documentRevision;
+  const cv = document.createElement('canvas');
+  let pdf;
   try {
+    controls.forEach(el => { el.disabled = true; });
+    await waitForPageRender(revision);
+    const idx = S.cur, change = changeRevision;
+    const guard = () => {
+      if (revision !== documentRevision || change !== changeRevision) throw new Error('文档已更改，未写入识别结果。');
+    };
+    const baked = await bakePdf({preserveEditable:true, watermark:false, pageno:false});
+    guard();
+    pdf = await V.openDocument(baked);
     const { recognize } = await loadOcr();
-    const r = await recognize(cv, lang);
-    const words = (r.words || []).filter((w) => w.text.trim() && (w.confidence ?? 0) > 35);
-    if (!words.length) return toast('这一页没有识别到文字', 'err');
-    const sx = vp.width / cv.width, sy = vp.height / cv.height;
-    const layer = [];
-    for (const w of words) {
-      const x = w.bbox.x0 * sx, yTop = w.bbox.y0 * sy;
-      const ww = (w.bbox.x1 - w.bbox.x0) * sx, hh = (w.bbox.y1 - w.bbox.y0) * sy;
-      const [px, py] = vp.convertToPdfPoint(x, yTop + hh);
-      layer.push({ text: w.text.replace(/\s+/g, ''), x: px, y: py, size: Math.max(4, hh || ww) });
+    const layers = [];
+    for (let i = all ? 0 : idx; i < (all ? pdf.numPages : idx+1); i++) {
+      guard();
+      label.textContent = all ? 'OCR ' + (i+1) + '/' + pdf.numPages : '识别中…';
+      const page = await pdf.getPage(i + 1);
+      const vp = page.getViewport({scale:1});
+      await V.renderPage(page,cv,2,page.rotate,1);
+      const result = await recognize(cv,lang);
+      const sx = vp.width / cv.width, sy = vp.height / cv.height;
+      const words = [];
+      for (const w of result.words || []) {
+        if (!w.text.trim() || !(w.confidence > 35)) continue;
+        const {x0,y0,y1} = w.bbox;
+        const [x,y] = vp.convertToPdfPoint(x0*sx, y1*sy);
+        const size = Math.max(4, (y1-y0)*sy / page.userUnit);
+        words.push({text:w.text.replace(/\s+/g,''), x, y, size});
+      }
+      if (words.length) layers.push({index:i, words});
     }
-    const res = await T.addTextLayer(baked, [{ index: idx, words: layer }]);
+    guard();
+    if (!layers.length) return toast((all ? '全篇' : '这一页') + '没有识别到文字', 'err');
+    const res = await T.addTextLayer(baked,layers);
+    guard();
     await setDocument(res.bytes, currentName());
-    toast(`已为第 ${idx + 1} 页写入 ${res.count} 个词的可搜索文字层`, 'ok');
+    const scope = all ? layers.length : '第 ' + (idx+1);
+    toast('已为' + scope + ' 页写入 ' + res.count + ' 个词的可搜索文字层', 'ok');
   } catch (e) { fail(e, '识别失败'); }
-});
-
+  finally {
+    cv.width = 0;
+    label.textContent = old;
+    controls.forEach(el => { el.disabled = false; });
+    await V.disposeDocument(pdf);
+  }
+}
+$('#btn-ocrpdf').addEventListener('click', () => addOcrLayer(false));
+$('#btn-ocrall').addEventListener('click', () => addOcrLayer(true));
 
 /* ================= 第三批：表单域 / 全篇OCR / 脱敏 / 证件 / 朗读 / 夜间 ================= */
 anno.onNeedField = async (rect) => {
@@ -7697,79 +7768,45 @@ $('#btn-field').addEventListener('click', () => {
   toast('在页面上拖出一个框，放置表单域', 'ok');
 });
 
-$('#btn-ocrall').addEventListener('click', async () => {
-  if (!needDoc()) return;
-  const lab = $('#btn-ocrall span');
-  const old = lab.textContent;
-  const lang = $('#ocr-lang').value || 'chi_sim+eng';
-  try {
-    const baked = await bakePdf();
-    const pdf = await V.openDocument(baked);
-    const layers = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
-      lab.textContent = `OCR ${i}/${pdf.numPages}`;
-      const page = await pdf.getPage(i);
-      const vp = page.getViewport({ scale: 1 });
-      const cv = document.createElement('canvas');
-      const K = 2;
-      await V.renderPage(page, cv, K, 0, 1);
-      const { recognize } = await loadOcr();
-    const r = await recognize(cv, lang);
-      const words = (r.words || []).filter((w) => w.text.trim() && (w.confidence ?? 0) > 35);
-      if (!words.length) continue;
-      const sx = vp.width / cv.width, sy = vp.height / cv.height;
-      const list = [];
-      for (const w of words) {
-        const x = w.bbox.x0 * sx, yTop = w.bbox.y0 * sy;
-        const ww = (w.bbox.x1 - w.bbox.x0) * sx, hh = (w.bbox.y1 - w.bbox.y0) * sy;
-        const [px, py] = vp.convertToPdfPoint(x, yTop + hh);
-        list.push({ text: w.text.replace(/\s+/g, ''), x: px, y: py, size: Math.max(4, hh || ww) });
-      }
-      layers.push({ index: i - 1, words: list });
-    }
-    if (!layers.length) return toast('全篇没有识别到文字', 'err');
-    const res = await T.addTextLayer(baked, layers);
-    await setDocument(res.bytes, currentName());
-    toast(`已为 ${layers.length} 页写入 ${res.count} 个词的可搜索文字层`, 'ok');
-  } catch (e) { fail(e, '批量识别失败'); } finally {
-    lab.textContent = old;
+$('#mask-word').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    $('#btn-maskword').click();
   }
 });
-
 $('#btn-maskword').addEventListener('click', async () => {
   if (!needDoc()) return;
   const q = $('#mask-word').value.trim();
   if (!q) return toast('先输入要遮盖的关键词', 'err');
   saveCurrent();
-  let hits = 0, pages = 0;
-  for (let i = 0; i < S.pages.length; i++) {
-    const spec = S.pages[i];
-    const doc = await getPdf(spec.docId);
-    const page = await doc.getPage(spec.index + 1);
-    const rot = normRot(page.rotate + spec.extraRot);
-    const vp = page.getViewport({ scale: 1, rotation: rot });
-    const items = await V.textItems(page, vp);
-    const model = (spec.model || []).slice();
-    let n = 0;
-    for (const it of items) {
-      if (!it.str || !it.str.includes(q)) continue;
-      model.push({
-        type: 'whiteout',
-        x: it.left - 2, y: it.top - 1,
-        w: it.width + 4, h: it.height + 2,
-        color: '#111827', opacity: 1
-      });
-      n++;
+  const revision = documentRevision;
+  $('#btn-maskword').disabled = true;
+  try {
+    await waitForPageRender(revision);
+    const change = changeRevision;
+    const matches = new Map();
+    let hits = 0;
+    for (const spec of S.pages) {
+      const doc = await getPdf(spec.docId);
+      const page = await doc.getPage(spec.index + 1);
+      const rotation = normRot(page.rotate + spec.extraRot);
+      const vp = page.getViewport({ scale: 1, rotation });
+      const items = await V.textItems(page, vp);
+      const masks = items.filter(it => it.str.includes(q)).map(it => keywordMask(it, page.userUnit));
+      if (masks.length) matches.set(spec,masks);
+      hits += masks.length;
     }
-    if (n) {
-      spec.model = model;
-      hits += n;
-      pages++;
+    if (revision !== documentRevision || change !== changeRevision) throw new Error('文档已更改，请重新查找。');
+    if (!hits) return toast('没有找到「' + q + '」', 'err');
+    saveCurrent();
+    const staged = new Map();
+    for (const [i,spec] of S.pages.entries()) {
+      if (matches.has(spec)) staged.set(i, {before:spec.model || [], additions:matches.get(spec)});
     }
-  }
-  if (!hits) return toast(`没有找到「${q}」`, 'err');
-  await showPage(S.cur, { noSave: true });
-  toast(`已在 ${pages} 页遮盖 ${hits} 处「${q}」；需要彻底删除原文再点「真密文」`, 'ok');
+    commitAnnotations(staged);
+    toast('已在 ' + matches.size + ' 页遮盖 ' + hits + ' 个文字块；请核对范围后点「真密文」', 'ok');
+  } catch (e) { fail(e, '关键词遮盖失败'); }
+  finally { $('#btn-maskword').disabled = false; }
 });
 
 $('#btn-idcopy').addEventListener('click', () => {
@@ -10196,9 +10233,14 @@ $('#export-sum')?.addEventListener('click', async (e) => {
     return;
   }
   if (e.target.id === 'export-pages-jump') {
-    const inp = $('#wm-range');
-    if (inp) { inp.focus(); inp.select(); }
-    toast('在这里填导出范围，如 1-3,5；留空=全部', 'ok');
+    $('#output-scope').scrollIntoView({block:'nearest'});
+    $('#output-range').focus();
+    $('#output-range').select();
+    return;
+  }
+  if (e.target.id === 'export-mark-jump') {
+    $('#wm-range').focus();
+    $('#wm-range').select();
     return;
   }
   if (e.target.id === 'export-paper-jump') { gotoPageSize(); return; }
@@ -10321,15 +10363,14 @@ async function renderEpZoom() {
     const page = await doc.getPage(spec.index + 1);
     const rot = normRot(page.rotate + (spec.extraRot || 0));
     const vp = page.getViewport({ scale: 1, rotation: rot });
-    const scale = Math.min(430 / vp.width, (innerHeight * 0.6) / vp.height);
+    const scale = Math.min(Math.min(430,innerWidth-68) / vp.width, (innerHeight * 0.6) / vp.height);
     if (seq !== epzSeq) return;
     cv.style.width = `${Math.round(vp.width * scale)}px`;
     cv.style.height = `${Math.round(vp.height * scale)}px`;
     $('#epz-cap').textContent = `第 ${pageNo} 页 · ${Math.round(vp.width)}×${Math.round(vp.height)} pt`;
-    await V.renderPage(page, cv, scale, rot, 2);
-    paintPreviewAnnots(page, spec, scale, 2, $('#epz-ov'), cv);
+    await renderProofThumbnail(page,spec,scale,rot,cv,$('#epz-ov'),() => seq === epzSeq && !epzMask.hidden);
   } catch {
-    $('#epz-cap').textContent = '预览不可用';
+    if (seq === epzSeq) $('#epz-cap').textContent = '预览不可用';
   }
 }
 const epzMask = $('#epz-mask');
@@ -10649,71 +10690,54 @@ void initSiteIntegration({
 }).catch((error) => fail(error, '文档互通初始化失败'));
 
 /* ================= 打印 ================= */
-async function copyPageImage(idx = S.cur) {
+function copyPageImage(idx = S.cur) {
+  return exportPageImage(idx,true);
+}
+
+// Clipboard and PNG capture the annotated view, not the raw PDF underneath
+// it. Render independently of zoom, selection handles and the active page.
+async function exportPageImage(idx, clipboard) {
+  if (!needDoc()) return;
+  const revision = documentRevision, spec = S.pages[idx];
+  const cv = document.createElement('canvas');
   try {
-    const spec = S.pages[idx];
-    if (!spec) return;
+    await waitForPageRender(revision);
+    if (!spec || S.pages[idx] !== spec) throw new Error('所选页面已改变，请重新选择。');
+    saveCurrent();
+    const change = changeRevision;
     const doc = await getPdf(spec.docId);
     const page = await doc.getPage(spec.index + 1);
-    const cv = document.createElement('canvas');
-    await V.renderPage(page, cv, 2, normRot(page.rotate + (spec.extraRot || 0)), 1);
-    const blob = await new Promise((r) => cv.toBlob(r, 'image/png'));
-    if (!blob) throw new Error('\u6e32\u67d3\u5931\u8d25');
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-    toast(`\u5df2\u590d\u5236\u7b2c ${idx + 1} \u9875\u4e3a\u56fe\u7247\uff08${cv.width}\u00d7${cv.height}\uff09\uff0c\u53ef\u76f4\u63a5\u7c98\u8d34`, 'ok');
-  } catch (e) {
-    toast(`\u590d\u5236\u5931\u8d25\uff1a${e.message}`);
-  }
+    const rotation = normRot(page.rotate + spec.extraRot);
+    const vp = page.getViewport({scale:1,rotation});
+    await V.renderPage(page, cv, 2, rotation, 1);
+    await anno.paintPreview(cv,spec.model || [],vp.width,vp.height);
+    const blob = await canvasBlob(cv);
+    if (revision !== documentRevision || change !== changeRevision || S.pages[idx] !== spec) {
+      throw new Error('页面已更改，请重试。');
+    }
+    if (clipboard) {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png':blob })]);
+    } else {
+      download(blob,baseName(currentName(), '-p' + (idx+1) + '.png'));
+    }
+    toast((clipboard ? '已复制' : '已导出') + '第 ' + (idx+1) + ' 页 PNG · ' + cv.width + ' × ' + cv.height, 'ok');
+  } catch (e) { fail(e, clipboard ? '复制图片失败' : '导出 PNG 失败'); }
+  finally { cv.width = 0; }
 }
 
 async function printDoc() {
   if (!needDoc()) return;
-  let only = null;   // null = 全部页
+  let subset = null;
+  const revision = documentRevision;
   if (S.pages.length > 1) {
-    const v = await dialog({ title: '打印范围', sub: `共 ${S.pages.length} 页。留空打印全部；也可写 1-3,5`, value: '' });
-    if (v === null) return;
+    const v = await dialog({ title:'打印范围', sub:'共 ' + S.pages.length + ' 页。留空打印全部；也可写 1-3,5', value:'' });
+    if (v == null || revision !== documentRevision) return;
     if (v.trim()) {
-      const idx = parseRange(v, S.pages.length);
-      if (!idx.length) { toast('页码范围没解析出有效页', 'err'); return; }
-      only = new Set(idx);
+      try { subset = checkedPages(v,S.pages.length,'打印范围').map(i => S.pages[i]); }
+      catch (e) { return toast(e.message,'err'); }
     }
   }
-  const win = window.open('', '_blank');
-  if (!win) { toast('浏览器拦住了弹出窗口，允许后重试', 'err'); return; }
-  win.document.write('<p style="font:14px/1.6 sans-serif;color:#555;padding:20px">正在排版…</p>');
-  try {
-    const baked = await bakePdf();
-    const bytes = $('#opt-gutter')?.checked ? (await gutterBytes(baked)).bytes : baked;
-    const pdf = await V.openDocument(bytes);
-    const imgs = [];
-    for (let i = 0; i < pdf.numPages; i++) {
-      if (only && !only.has(i)) continue;
-      const page = await pdf.getPage(i + 1);
-      const vp = page.getViewport({ scale: 2 });
-      const cv = document.createElement('canvas');
-      cv.width = Math.ceil(vp.width);
-      cv.height = Math.ceil(vp.height);
-      await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
-      imgs.push({ url: cv.toDataURL('image/jpeg', 0.92), w: vp.width / 2, h: vp.height / 2 });
-    }
-    const f = imgs[0];
-    const css = [
-      `@page{size:${f.w.toFixed(2)}pt ${f.h.toFixed(2)}pt;margin:0}`
-      + 'html,body{margin:0;padding:0;background:#fff}'
-      + 'img{display:block;width:100%;page-break-after:always;break-after:page}'
-      + 'img:last-child{page-break-after:auto;break-after:auto}'
-      + '@media screen{body{background:#f2f4f7;padding:20px}img{width:auto;max-width:820px;margin:0 auto 16px;box-shadow:0 2px 10px rgba(0,0,0,.18)}}'
-    ].join('');
-    win.document.open();
-    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escHtml(currentName())}</title><style>${css}</style></head><body>${imgs.map((i) => `<img src="${i.url}">`).join('')}</body></html>`);
-    win.document.close();
-    win.focus();
-    setTimeout(() => { try { win.print(); } catch (e) { /* 用户可手动 Ctrl+P */ } }, 700);
-    toast(`已把 ${imgs.length} 页送到打印窗口`, 'ok');
-  } catch (e) {
-    try { win.close(); } catch (e2) { /* ignore */ }
-    fail(e, '打印准备失败');
-  }
+  await doExport(subset,true,true);
 }
 $('#btn-print').addEventListener('click', () => printDoc());
 
@@ -11010,9 +11034,18 @@ function turnCanvas(src, deg) {
   return out;
 }
 
-async function scanPass({ deskew = false, clean = false, strength = 1, trim = false, denoise = 0, dpi = 200, rotate = 'auto', only = null, suffix = '' } = {}) {
-  const baked = await bakePdf();
+async function scanPass(options = {}) {
+  const revision = documentRevision, change = changeRevision;
+  const baked = await bakePdf({preserveEditable:true, watermark:false, pageno:false});
   const src = await V.openDocument(baked);
+  try {
+    return await processScans(src, baked, revision, change, options);
+  } finally {
+    hideBar();
+    await V.disposeDocument(src);
+  }
+}
+async function processScans(src, baked, revision, change, { deskew = false, clean = false, strength = 1, trim = false, denoise = 0, dpi = 200, rotate = 'auto', only = null, suffix = '' }) {
   const lib = await T.loadDoc(baked, '');   // 拷页要用 pdf-lib 自己的文档对象
   const out = await PDFDocument.create();
   const cv = document.createElement('canvas');
@@ -11024,7 +11057,12 @@ async function scanPass({ deskew = false, clean = false, strength = 1, trim = fa
     // 矢量页裁黑边：不重采样，直接给拷过来的页设 CropBox（文字仍可选中、可搜索）
     const copy = async (box) => {
       const [p] = await out.copyPages(lib, [i]);
-      if (box) { p.setCropBox(box.x, box.y, box.w, box.h); st.trimmed++; }
+      if (box) {
+        const [x1,y1] = v0.convertToPdfPoint(box.x, v0.height-box.y);
+        const [x2,y2] = v0.convertToPdfPoint(box.x+box.w, v0.height-box.y-box.h);
+        p.setCropBox(Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),Math.abs(y2-y1));
+        st.trimmed++;
+      }
       out.addPage(p);
     };
     if (only && !only.has(i)) { await copy(null); continue; }
@@ -11034,7 +11072,7 @@ async function scanPass({ deskew = false, clean = false, strength = 1, trim = fa
     const manualRot = rotate === 'auto' ? 0 : +rotate || 0;
     if (hasText && !deskew && !trim && !manualRot) { await copy(null); if (clean || denoise) st.skipped++; continue; }
     // 按目标 dpi 渲染：150/200/300dpi（上限 4 倍，防止超大页把内存吃穿）
-    await V.renderPage(page, cv, Math.min(4.2, dpi / 72), 0, 1);
+    await V.renderPage(page, cv, Math.min(4.2, dpi / 72), page.rotate, 1);
     let use = cv, rotated = false;
     // 自动只对没有文字层的扫描页判断方向：投影法分不出 90 和 270，转反了把下拉改成逆时针重跑
     const rotSel = rotate === 'auto' ? (hasText ? 0 : pageOrientation(cv)) : manualRot;
@@ -11117,8 +11155,11 @@ async function scanPass({ deskew = false, clean = false, strength = 1, trim = fa
     await new Promise((r) => setTimeout(r, 0));
   }
   st.changed = st.skewed + st.cleaned + st.trimmed + st.turned;
-  hideBar();
-  if (st.changed) await setDocument(await out.save(), baseName(currentName(), suffix));
+  if (st.changed) {
+    const bytes = await out.save();
+    if (revision !== documentRevision || change !== changeRevision) throw new Error('文档已更改，未应用扫描处理。');
+    await setDocument(bytes, baseName(currentName(), suffix));
+  }
   return st;
 }
 
@@ -11150,7 +11191,7 @@ $('#btn-deskew').addEventListener('click', async () => {
   if (!(await confirmDialog('扫描件纠偏', '逐页检测倾斜角并摆正。歪了的页按所选 dpi 重采样成图片；没歪的页保持矢量不动。'))) return;
   try {
     const st = await scanPass({ deskew: true, ...scanOpts(), suffix: '-纠偏.pdf' });
-    if (!st.skewed && !st.trimmed && !st.denoised) return toast('每页都挺正，没动文件', 'ok');
+    if (!st.changed) return toast('每页都挺正，没动文件', 'ok');
     toast(`已摆正 ${st.skewed} 页（检测角度：${st.angles.map((d) => d.toFixed(1)).join(' / ')}°）${scanTail(st)}${scanScope(st)}`, 'ok');
   } catch (e) { fail(e, '纠偏失败'); }
 });
@@ -11219,24 +11260,17 @@ async function pickGutterMulti(idxs) {
   const sidePref = document.querySelector('#gutter-side')?.value || 'left';
   saveCurrent();
   try {
-    const baseRots = [];
-    for (const at of list) {
-      const spec = S.pages[at];
-      const pdf = S.pdfs.get(spec.docId);
-      const pg = pdf ? await pdf.getPage(spec.index + 1) : null;
-      baseRots.push(pg ? pg.rotate || 0 : 0);
-    }
     const one = await bakePdf({ subset: list.map((i) => S.pages[i]) });
     const g = await T.addGutter(one, { side: sidePref === 'alternate' ? 'alternate' : sidePref, mm, only: null });
     if (!g.pages) return toast('装订边没生效', 'err');
     const id = `d${++docSeq}`;
     S.docs.set(id, { bytes: g.bytes, name: `${baseName(currentName(), '')}-装订边.pdf` });
     S.pdfs.set(id, await V.openDocument(g.bytes.slice(0)));
+    resetDocumentSearch();
     list.forEach((at, k) => {
       const spec = S.pages[at];
-      /* addGutter 走 embedPage，原页的 /Rotate 会丢，这里用 extraRot 补回去 */
-      resetDocumentSearch();
-      S.pages[at] = { id: spec.id, docId: id, index: k, extraRot: normRot(baseRots[k] + (spec.extraRot || 0)), model: [] };
+      annotationHistory.delete(spec.id);
+      S.pages[at] = { id:spec.id, docId:id, index:k, extraRot:0, model:[] };
     });
     await renderThumbs();
     await showPage(list[0], { noSave: true });
@@ -11250,9 +11284,6 @@ async function gutterPage(at, mm, side) {
   if (!spec) return;
   saveCurrent();
   try {
-    const pdf0 = S.pdfs.get(spec.docId);
-    const pg0 = pdf0 ? await pdf0.getPage(spec.index + 1) : null;
-    const baseRot = pg0 ? pg0.rotate || 0 : 0;
     const one = await bakePdf({ subset: [spec] });
     const g = await T.addGutter(one, { side, mm, only: [0] });
     if (!g.pages) return toast('装订边没生效', 'err');
@@ -11260,7 +11291,8 @@ async function gutterPage(at, mm, side) {
     S.docs.set(id, { bytes: g.bytes, name: `${baseName(currentName(), '')}-P${at + 1}-装订边.pdf` });
     S.pdfs.set(id, await V.openDocument(g.bytes));
     resetDocumentSearch();
-    S.pages[at] = { id: spec.id, docId: id, index: 0, extraRot: normRot(baseRot + (spec.extraRot || 0)), model: [] };
+    annotationHistory.delete(spec.id);
+    S.pages[at] = { id:spec.id, docId:id, index:0, extraRot:0, model:[] };
     await renderThumbs();
     await showPage(at, { noSave: true });
     markDirty();
@@ -12584,80 +12616,6 @@ function showExportDone(info) {
   bar.hidden = false;
 }
 
-/** 打印预览：和打印用同一套排版，但不自动调起打印对话框 */
-async function printPreview() {
-  if (!S.pages.length) return toast('先新建或打开一个文档');
-  saveCurrent();
-  const win = window.open('', '_blank');
-  if (!win) return toast('浏览器拦住了弹出窗口，允许后重试');
-  try {
-    showBar(0, 1);
-    const rng = parseRange($('#wm-range')?.value || '', S.pages.length);
-    const subset = rng.length && rng.length < S.pages.length ? rng : null;
-    let baked = await bakePdf({ subset });
-    baked = (await gutterBytes(baked)).bytes;
-    const doc = await V.openDocument(baked.slice(0));
-    const imgs = [];
-    const f = await doc.getPage(1);
-    const fv = f.getViewport({ scale: 1 });
-    for (let p = 1; p <= doc.numPages; p++) {
-      const page = await doc.getPage(p);
-      const vp = page.getViewport({ scale: 1.6 });
-      const cv = document.createElement('canvas');
-      await V.renderPage(page, cv, 1.6, 0, 1);
-      const srcIdx = subset ? rng[p - 1] : p - 1;
-      const lowDpi = lowPageSet.has(srcIdx) ? pageDpi(srcIdx) : 0;
-      const sizeKey = sizeMarkCache && sizeMarkCache.has(srcIdx) ? sizeMarkCache.get(srcIdx) : '';
-      imgs.push({ url: cv.toDataURL('image/jpeg', 0.88), w: vp.width / 1.6 * 1.1, h: vp.height / 1.6 * 1.1, n: p, low: lowDpi, size: sizeKey });
-      showBar(p, doc.numPages);
-    }
-    hideBar();
-    const pw = Math.round(fv.width);
-    const ph = Math.round(fv.height);
-    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>预览 · ${currentName()}</title>
-<style>
-body{margin:0;background:#e9edf3;font:13px/1.5 system-ui,sans-serif;color:#1f2937}
-header{position:sticky;top:0;display:flex;align-items:center;gap:12px;padding:10px 16px;background:#fff;border-bottom:1px solid #d8dee9;z-index:2}
-header b{font-size:13px}
-header .meta{color:#6b7280;font-size:12px}
-header button{margin-left:auto;padding:6px 14px;border:0;border-radius:6px;background:#2563eb;color:#fff;font-size:13px;cursor:pointer}
-main{padding:18px 0 40px;display:flex;flex-direction:column;align-items:center;gap:18px}
-.pg{position:relative;background:#fff;box-shadow:0 1px 6px rgba(15,23,42,.16)}
-.pg img{display:block;width:100%;height:auto}
-header .modes{margin-left:auto;display:flex;gap:6px}
-header .modes button{margin-left:0;padding:5px 12px;border:1px solid #d8dee9;background:#f5f7fa;color:#1f2937;border-radius:6px}
-header .modes button.on{background:#2563eb;border-color:#2563eb;color:#fff}
-.pg{width:var(--w)}
-body[data-mode="fit"] .pg{width:min(820px,92vw)}
-body[data-mode="two"] main{flex-direction:row;flex-wrap:wrap;justify-content:center;gap:14px}
-body[data-mode="two"] .pg{width:min(calc((820px - 14px)/2),44vw)}
-.pg.low{outline:2px dashed #dc2626;outline-offset:2px}
-.pg .lowflag{position:absolute;left:8px;top:6px;font-size:11px;font-weight:600;color:#b91c1c;background:#fee2e2;border:1px solid #fecaca;padding:0 6px;border-radius:8px}
-.pg i{position:absolute;right:8px;bottom:6px;font-style:normal;font-size:11px;color:#9ca3af;background:rgba(255,255,255,.86);padding:0 6px;border-radius:8px}
-@media print{
-  body{background:#fff}
-  header{display:none}
-  main{padding:0;gap:0}
-  .pg{box-shadow:none;width:100% !important;page-break-after:always;break-after:page}
-  .pg i{display:none}
-  .pg .lowflag{display:none}
-  .pg.low{outline:0}
-  @page{size:${pw}pt ${ph}pt;margin:0}
-}
-</style></head><body data-mode="fit">
-<header><b>${currentName()}</b><span class="meta">${imgs.length} 页 · ${pw}×${ph} pt</span><span class="modes"><button class="on" onclick="setMode('fit')">适宽</button><button onclick="setMode('two')">双栏</button><button onclick="setMode('one')">100%</button></span><span class="meta">（预览不落盘，关掉即可）</span><button onclick="print()">打印</button></header>
-<main>${imgs.map((i) => `<div class="pg${i.low ? ' low' : ''}" style="--w:${Math.min(820, i.w)}px">` + (i.low ? `<b class="lowflag">低清 ${i.low} dpi</b>` : '') + `<img src="${i.url}"><i>${i.n} / ${imgs.length}${i.size ? ` · ${sizeKeyLabel(i.size)}` : ''}</i></div>`).join('')}</main>
-<script>function setMode(m){document.body.dataset.mode=m;[...document.querySelectorAll('header .modes button')].forEach(b=>b.classList.toggle('on',b.textContent.trim()===({fit:'适宽',two:'双栏',one:'100%'})[m]))}</script>
-</body></html>`);
-    win.document.close();
-    toast(`预览已生成（${imgs.length} 页）`, 'ok');
-  } catch (e) {
-    hideBar();
-    try { win.close(); } catch {}
-    toast(`预览失败：${(e && e.message) || e}`);
-  }
-}
-
 /* 控件接线（重建） */
 $('#page-dpi')?.addEventListener('click', (e) => {
   if (!S.pages.length) return;
@@ -12665,12 +12623,13 @@ $('#page-dpi')?.addEventListener('click', (e) => {
   else openExportShrink();
 });
 $('#btn-range-low')?.addEventListener('click', () => {
-  thumbFilter = 'low';
-  try { localStorage.setItem('pdfs_thumb_filter', 'low'); } catch {}
-  applyThumbFilter();
-  toast(`已只显示低清页（${lowPageSet.size} 页）`, 'ok');
+  if (!lowPageSet.size) return toast('未检测到低清页，保留原范围。');
+  const field = $('#wm-range');
+  field.value = rangeToText(lowPageSet);
+  field.dispatchEvent(new Event('change',{bubbles:true}));
+  toast('水印与页码只标在 ' + lowPageSet.size + ' 个低清页。','ok');
 });
-$('#btn-preview')?.addEventListener('click', () => printPreview());
+$('#btn-preview')?.addEventListener('click', () => doExport(null,true));
 $('#lowwarn-fix')?.addEventListener('click', () => {
   thumbFilter = 'low';
   try { localStorage.setItem('pdfs_thumb_filter', 'low'); } catch {}
