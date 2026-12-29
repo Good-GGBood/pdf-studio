@@ -1,4 +1,4 @@
-/** Validate/decrypt first. The UI commits these records only after at least one succeeds. */
+/** Validate/decrypt first. The UI commits these records only if the entire batch succeeds. */
 export async function stagePdfFiles(files, { open, decrypt, password, fail, dispose }) {
   const records = [];
   for (const file of files) {

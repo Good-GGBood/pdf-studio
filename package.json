@@ -1,6 +1,6 @@
 {
   "name": "pdf-studio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "纯前端 PDF 工具箱：阅读 / 标注 / 改字 / 表单 / 水印 / 页面管理 / OCR / 导出",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "build": "vite build && node tools/package-site.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 5178",
     "test:text-edit": "node --test tools/text-edit.test.mjs",
-    "test": "node tools/draft.test.mjs && node tools/export.test.mjs && node tools/outline-gen.test.mjs && node tools/audit.test.mjs && node tools/convert.test.mjs && node tools/pagefmt.test.mjs && node tools/health.test.mjs && node tools/range.test.mjs && node tools/text.test.mjs && node --test tools/integration.test.mjs && node --test tools/reader.test.mjs && node --test tools/input-images.test.mjs && node --test tools/text-edit.test.mjs && node --test tools/picker-preview.test.mjs",
+    "test": "node tools/draft.test.mjs && node tools/export.test.mjs && node tools/outline-gen.test.mjs && node tools/audit.test.mjs && node tools/convert.test.mjs && node tools/pagefmt.test.mjs && node tools/health.test.mjs && node tools/range.test.mjs && node tools/text.test.mjs && node --test tools/integration.test.mjs && node --test tools/reader.test.mjs && node --test tools/input-images.test.mjs && node --test tools/text-edit.test.mjs && node --test tools/picker-preview.test.mjs && node --test tools/library.test.mjs tools/form-data.test.mjs",
     "setup": "npm ci && npm --prefix companion/edit-my-pdf ci",
     "build:site": "npm run build && npm --prefix companion/edit-my-pdf run build && node tools/assemble.mjs",
     "serve": "node tools/serve.mjs"

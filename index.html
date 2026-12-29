@@ -20,6 +20,11 @@
   </header>
   <div class="desk-body">
     <div id="desk-resume" hidden><button type="button">继续编辑 <strong></strong> →</button></div>
+    <div id="desk-saved" hidden>
+      <div><strong>上次的草稿</strong><span></span></div>
+      <button id="saved-restore" type="button">恢复草稿</button>
+      <button id="saved-remove" type="button">删除</button>
+    </div>
     <section class="desk-drop">
       <div>
         <h1>打开 PDF，<wbr>开始编辑</h1>
@@ -43,7 +48,20 @@
       </div>
     </section>
     <section class="desk-files" aria-labelledby="recent-title">
-      <h2 id="recent-title">最近文件</h2>
+      <div class="library-head">
+        <h2 id="recent-title" tabindex="-1">最近文件</h2>
+        <span id="library-info" role="status"></span>
+        <div id="library-controls" hidden>
+          <input id="library-search" type="search" placeholder="搜索最近文件" aria-label="搜索最近文件">
+          <select id="library-order" aria-label="最近文件排序">
+            <option value="time">最近打开</option><option value="name">名称排序</option><option value="size">从大到小</option>
+          </select>
+          <button id="library-select" type="button">选择合并</button>
+          <button id="library-merge" type="button" hidden disabled></button>
+          <button id="library-clear" type="button">清空</button>
+        </div>
+      </div>
+      <p id="library-hint" hidden>依次选择原始文件，按编号合并。筛选和排序不会改变顺序；不包含草稿中的编辑。</p>
       <div class="desk-table">
         <div class="desk-row desk-labels"><span>文件名</span><span>大小</span><span>上次打开</span><span></span></div>
         <div id="eh-recent" hidden></div>
@@ -597,7 +615,15 @@
         </div>
         <div class="group grow-group">
           <div class="g-body form-body">
-            <div class="form-head">检测到 <b id="form-count">0</b> 个可填写字段<span id="form-progress" class="form-progress" hidden></span><button class="btn mini" id="btn-form-next" title="跳到下一个还没填的字段（有必填项就先跳必填），填表时不用来回找" hidden>下一个未填</button><button class="btn mini" id="btn-form-clear" title="把所有字段的值清空（只清这一侧的填写，不改文件）" hidden>清空填写</button></div>
+            <label id="form-source-label" hidden>来源文件<select id="form-source" aria-label="选择要填写的 PDF"></select></label>
+            <div class="form-head">共 <b id="form-count">0</b> 个字段<span id="form-progress" class="form-progress" role="status" hidden></span></div>
+            <div id="form-actions" hidden>
+              <input type="search" id="form-filter" placeholder="按字段名筛选" aria-label="按字段名筛选">
+              <button class="btn mini" id="btn-form-next" title="依次定位未填写的字段，优先必填项" hidden>下一个未填</button>
+              <button class="btn mini" id="btn-form-reset" type="button" disabled>恢复原值</button>
+              <button class="btn mini" id="btn-form-clear" title="清空可编辑字段，包括原始预填值；不改动硬盘原件" hidden>清空填写</button>
+            </div>
+            <p id="form-empty" class="tip" role="status" hidden>未找到匹配的字段。</p>
             <div id="form-fields" class="fields"><p class="tip">当前文档没有表单字段。</p></div>
           </div>
           <div class="g-name">表单字段</div>
@@ -1317,10 +1343,11 @@
   </div>
 
   <div id="dialog" class="dialog" hidden>
-    <div class="dialog-box">
+    <div class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-sub">
       <h3 id="dialog-title">改写文字</h3>
       <p class="tip" id="dialog-sub"></p>
-      <textarea id="dialog-input" rows="3"></textarea>
+      <textarea id="dialog-input" rows="3" aria-labelledby="dialog-title"></textarea>
+      <input type="password" id="dialog-password" aria-labelledby="dialog-title" autocomplete="off" hidden>
       <div class="dialog-actions">
         <button id="dialog-cancel">取消</button>
         <button id="dialog-ok" class="primary">确定</button>

@@ -135,49 +135,52 @@ export function indentText(rows, maxPad = 8, unit = 1) {
   return out;
 }
 
-export function dialog({ title, sub = '', value = '', multiline = true }) {
-  return new Promise((resolve) => {
+export function dialog({ title, sub = '', value = '', multiline = true, password = false, confirm = false }) {
+  return new Promise(resolve => {
     const dlg = $('#dialog');
+    if (!dlg.hidden) { resolve(confirm ? false : null); return; }
+    const previous = document.activeElement;
+    const input = $(password ? '#dialog-password' : '#dialog-input');
+    const ok = $('#dialog-ok'), cancel = $('#dialog-cancel');
     $('#dialog-title').textContent = title;
     $('#dialog-sub').textContent = sub;
-    const input = $('#dialog-input');
+    $('#dialog-input').hidden = confirm || password;
+    $('#dialog-password').hidden = !password;
+    if (!password) input.rows = multiline ? 3 : 1;
     input.value = value;
-    input.rows = multiline ? 3 : 1;
     dlg.hidden = false;
-    input.focus();
-    input.select();
+    const controls = confirm ? [cancel,ok] : [input,cancel,ok];
 
-    const done = (v) => {
+    function finish(accepted) {
+      const result = confirm ? accepted : accepted ? input.value : null;
+      input.value = '';
       dlg.hidden = true;
-      $('#dialog-ok').onclick = $('#dialog-cancel').onclick = input.onkeydown = null;
-      resolve(v);
-    };
-    $('#dialog-ok').onclick = () => done(input.value);
-    $('#dialog-cancel').onclick = () => done(null);
-    input.onkeydown = (e) => {
-      if (e.key === 'Escape') done(null);
-      if (e.key === 'Enter' && (!multiline || e.ctrlKey || e.metaKey)) { e.preventDefault(); done(input.value); }
-    };
+      ok.onclick = cancel.onclick = null;
+      window.removeEventListener('keydown', keydown, true);
+      if (previous?.isConnected) previous.focus({preventScroll:true});
+      resolve(result);
+    }
+    function keydown(e) {
+      // Keep viewer/annotation shortcuts from firing behind the modal.
+      e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      else if (e.key === 'Tab') {
+        e.preventDefault();
+        const i = controls.indexOf(document.activeElement);
+        controls[(i + (e.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
+      } else if (e.key === 'Enter' && e.target === input && (!multiline || e.ctrlKey || e.metaKey)) {
+        e.preventDefault(); finish(true);
+      }
+    }
+    ok.onclick = () => finish(true);
+    cancel.onclick = () => finish(false);
+    window.addEventListener('keydown', keydown, true);
+    if (confirm) cancel.focus();
+    else { input.focus(); input.select(); }
   });
 }
 
-/** 只有确定/取消的确认框，返回 true / false */
 export function confirmDialog(title, sub = '') {
-  return new Promise((resolve) => {
-    const dlg = $('#dialog');
-    const input = $('#dialog-input');
-    $('#dialog-title').textContent = title;
-    $('#dialog-sub').textContent = sub;
-    input.hidden = true;
-    dlg.hidden = false;
-    const done = (v) => {
-      dlg.hidden = true;
-      input.hidden = false;
-      $('#dialog-ok').onclick = $('#dialog-cancel').onclick = input.onkeydown = null;
-      resolve(v);
-    };
-    $('#dialog-ok').onclick = () => done(true);
-    $('#dialog-cancel').onclick = () => done(false);
-    input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); done(true); } };
-  });
+  return dialog({ title, sub, confirm:true });
 }

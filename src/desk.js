@@ -1,5 +1,5 @@
 // Keep the current editor mounted: returning to the desk must not discard undo history.
-export function initDesk({ store, save, renderRecent, toast, hasDocument, choose, open, reveal }) {
+export function initDesk({ store, save, library, toast, hasDocument, choose, open, reveal }) {
   const get = id => document.getElementById(id);
   const desk = get('desk');
   const resume = get('desk-resume');
@@ -21,9 +21,10 @@ export function initDesk({ store, save, renderRecent, toast, hasDocument, choose
     get('ribbon').inert = home;
     document.querySelector('#app main').inert = home;
     if (home) {
+      get('toast').classList.remove('show');
       resume.hidden = !hasDocument();
       desk.scrollTop = 0;
-      void renderRecent();
+      void library.refresh();
     }
   }
   new MutationObserver(syncView).observe(marker, { attributes:true, attributeFilter:['hidden'] });
@@ -76,7 +77,13 @@ export function initDesk({ store, save, renderRecent, toast, hasDocument, choose
   // the document behind the desk when navigating the launcher with a keyboard.
   document.addEventListener('keydown', event => {
     if (desk.hidden || !get('dialog').hidden || !get('help-mask').hidden) return;
-    if (busy) { event.stopPropagation(); return; }
+    if (busy || desk.hasAttribute('aria-busy')) { event.stopPropagation(); return; }
+    if (event.key === 'Escape' && !event.isComposing && library.escape()) {
+      event.preventDefault(); event.stopPropagation(); return;
+    }
+    if (event.isComposing || (event.target.matches('input,select') && event.key !== 'Escape')) {
+      event.stopPropagation(); return;
+    }
     if (event.key === 'Escape' && hasDocument()) resume.querySelector('button').click();
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
       event.preventDefault();

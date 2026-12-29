@@ -17,6 +17,9 @@
 python -m pip install playwright
 python -m playwright install chromium
 python tools/ui-smoke.py
+python tools/ui-workflow.py
 ```
+
+第一个脚本验证首页、导出、OCR 和跨编辑器交接；第二个验证最近文件、整批导入失败、表单分来源填写与恢复、CSV 导入和可编辑 PDF 下载回读。
 
 本机已有 Edge 时也可跳过第二条下载命令，在 PowerShell 中设置 `$env:BROWSER_CHANNEL='msedge'`。脚本使用独立无头浏览器上下文与仓库内合成样本；不读取个人浏览器配置或上传文档。临时文件保存在被忽略的 `.test-artifacts/`。浏览器测试独立于 npm test，需手动运行。

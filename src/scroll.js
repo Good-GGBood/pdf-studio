@@ -133,6 +133,7 @@ export class ScrollList {
   }
 
   destroy() {
+    clearTimeout(this.centerTimer);
     cancelAnimationFrame(this.raf);
     this.io.disconnect();
     this.list.removeEventListener('scroll', this.onScroll);

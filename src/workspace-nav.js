@@ -121,7 +121,7 @@ export function initWorkspaceNavigation() {
   new MutationObserver(sync).observe(document.body,{attributes:true,attributeFilter:['class']});
   fileMenu.addEventListener('toggle',()=>{if(fileMenu.open)closeSettings();});
   document.getElementById('btn-panel-close').addEventListener('click',()=>closeSettings(true));
-  document.addEventListener('click',event=>{if(!event.target.closest('#tool-panel,.office-details,.rb-find'))closeSettings();});
+  document.addEventListener('click',event=>{if(!event.target.closest('#tool-panel,.office-details,.rb-find,#dialog'))closeSettings();});
   document.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&document.body.classList.contains('office-settings-open')){event.preventDefault();event.stopPropagation();closeSettings(true);}
   },{capture:true});
@@ -133,11 +133,11 @@ export function initWorkspaceNavigation() {
   for(const button of document.querySelectorAll('[data-command]')) {
     const source=resolve(button.dataset.command);if(!source)continue;
     if(!button.querySelector('svg')){const icon=source.querySelector('svg');if(icon){const svg=icon.cloneNode(true);svg.setAttribute('aria-hidden','true');button.prepend(svg);}}
-    const update=()=>{button.disabled=source.disabled;if(button.dataset.command.startsWith('tool:')){const active=source.classList.contains('active');button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}};
-    new MutationObserver(update).observe(source,{attributes:true,attributeFilter:['class','disabled']});update();
+    const update=()=>{button.disabled=source.disabled || (source.id.startsWith('btn-form-') && source.hidden);if(button.dataset.command.startsWith('tool:')){const active=source.classList.contains('active');button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}};
+    new MutationObserver(update).observe(source,{attributes:true,attributeFilter:['class','disabled','hidden']});update();
     button.addEventListener('click', event => {
-      if (source.id === 'btn-ocr') {
-        // The result textarea lives in the drawer, not on the ribbon.
+      if (source.id === 'btn-ocr' || source.id === 'btn-form-next' || source.id === 'btn-form-clear') {
+        // These actions need the drawer to display their result or take focus.
         event.stopPropagation();
         openSettings(button, source);
       }

@@ -248,3 +248,63 @@ input,textarea { caret-color:var(--blue) }
   #desk * { animation:none!important; transition:none!important }
   .office-band { scroll-behavior:auto }
 }
+
+/* Source files and saved work have different lifetimes. */
+.library-head, #library-controls, #desk-saved, #form-actions {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+}
+.library-head { margin:30px 0 14px }
+#desk .library-head h2 { margin:0 }
+#library-info, #library-hint, #eh-recent>p, #desk-saved span { font-size:13px; color:var(--text3) }
+#library-controls { margin-left:auto; gap:6px }
+#library-hint { line-height:1.6; margin:-4px 0 12px }
+#eh-recent>p { margin:20px; text-align:center }
+#library-controls :is(input,select,button), #desk-saved button, #form-actions input, #dialog-password {
+  height:34px; color:var(--text2); border:1px solid var(--line-d); background:var(--panel);
+  border-radius:7px; font-size:13px; padding:0 10px; min-width:0;
+}
+#library-search { width:170px }
+#library-controls :is(input,select):focus, #form-actions input:focus, #dialog-password:focus {
+  outline:2px solid var(--blue); outline-offset:-1px;
+}
+#library-controls button:hover, #desk-saved button:hover { color:var(--blue); border-color:var(--blue) }
+#desk :is(#library-merge,#saved-restore) { color:white; background:#2858d8; border-color:#2858d8 }
+#desk :is(#library-merge,#saved-restore):hover { background:#1946bf }
+#desk #library-merge:disabled { opacity:.55; cursor:not-allowed }
+#desk :is(#library-clear,#saved-remove) { background:transparent; border-color:transparent }
+.library-entry { position:relative }
+#desk .library-entry button.desk-row:focus-visible { outline-offset:-3px }
+#desk .library-entry button.desk-row:not([aria-pressed]) span:last-child { padding-right:40px }
+#desk .library-entry [aria-pressed=true] { background:var(--blue-l); box-shadow:inset 3px 0 var(--blue) }
+#desk .library-delete {
+  position:absolute; right:16px; top:50%; transform:translateY(-50%);
+  display:grid; place-items:center; width:36px; height:36px; color:var(--text3); border-radius:8px;
+}
+#desk .library-delete svg { width:17px; height:17px }
+#desk :is(.library-delete,#library-clear,#saved-remove):hover { color:var(--red); background:color-mix(in srgb,var(--red) 10%, transparent) }
+#desk-saved { background:var(--panel); padding:14px 18px; border:1px solid var(--line); border-radius:12px; margin-bottom:16px }
+#desk-saved>div { min-width:0; flex:1; font-size:14px }
+#desk-saved span { margin-top:4px; display:block; overflow-wrap:anywhere }
+#form-source-label { display:flex; gap:10px; align-items:center; color:var(--text2); font-size:13px; margin-bottom:12px }
+#form-source { flex:1; min-width:0; height:34px; font-size:13px; background:var(--panel); border:1px solid var(--line-d); border-radius:6px; color:var(--text) }
+#tool-panel .form-head, #tool-panel .form-progress { font-size:13px }
+#form-actions { display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:6px; margin:6px 0 12px }
+#form-actions input { grid-column:1/-1; width:100%; margin-bottom:3px }
+#tool-panel #form-actions button { justify-content:center; height:32px; padding:0 3px; font-size:12px; border:1px solid var(--line); border-radius:6px }
+#tool-panel #btn-form-next { color:var(--blue); background:var(--blue-l) }
+#tool-panel #form-actions button:hover:not(:disabled) { border-color:var(--blue); color:var(--blue) }
+#tool-panel #form-fields { max-height:min(46vh,480px); gap:10px; padding:2px }
+#tool-panel #form-fields .field { flex-wrap:nowrap }
+#tool-panel #form-fields .field input:not([type=checkbox]), #tool-panel #form-fields .field select { min-width:0; height:32px }
+#dialog-password { width:100%; font-size:16px; height:40px }
+@media (max-width:800px) {
+  .library-head { margin:24px 0 12px }
+  #library-controls { width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto auto auto }
+  #library-controls :is(input,select,button) { width:100%; padding:0 7px; height:38px }
+  #desk .library-delete { right:5px }
+}
+@media (max-width:540px) {
+  #library-controls { grid-template-columns:minmax(0,1fr) auto auto }
+  #library-controls input { grid-column:1/-1 }
+  #desk-saved>div { flex-basis:100% }
+}

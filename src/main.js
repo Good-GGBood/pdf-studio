@@ -3,7 +3,9 @@ import './style.css';
 import './navigation.css';
 import './reader.css';
 import './studio.css';
+import { initLibrary, formatTime as fmtRecentTime, formatSize } from './library.js';
 import { initDesk } from './desk.js';
+import { fieldValue, fieldFilled, clearedForm, importFormCsv } from './form-data.js';
 import { readerScale, PDF_CSS_SCALE } from './reader-geometry.js';
 import { initReaderControls, initSidebarViews } from './reader-controls.js';
 import * as V from './viewer.js';
@@ -43,7 +45,8 @@ const S = {
   viewport: null,      // 当前页显示视口
   text: [],
   formDocId: null,
-  formValues: {},
+  forms: new Map(),   // source id -> fields and edits; names need only be unique within their PDF
+  get formValues() { return this.forms.get(this.formDocId)?.values || Object.create(null); },
   bookmarks: [],       // 自定义书签 { title, page }
   searchIndex: null,
   searchHits: [],
@@ -89,6 +92,7 @@ S.anno = anno;
 let dirty = true;
 let lastSig = '';
 let saveBusy = false;
+let opening = false;
 let lastChangeAt = 0;
 let saveTimer = 0;
 let changeRevision = 0;
@@ -115,20 +119,27 @@ function quickSig() {
     S.pages.map((p) => `${p.docId}#${p.index}#${p.extraRot}#${(p.model || []).length}`).join(','),
     S.bookmarks.map((b) => `${b.title}@${b.page}@${b.depth || 0}`).join('|'),
     [...diffMarks.entries()].map(([i, k]) => `${i}:${k}`).join(','),
-    JSON.stringify(S.formValues).length
+    S.formDocId, JSON.stringify([...S.forms].map(([id, form]) => [id, form.values]))
   ].join(';');
 }
 
 const doSaveDraft = shareDraftSave(writeDraft);
 async function flushDraft() {
+  const revision = documentRevision;
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (await doSaveDraft()) return true;
-    if (busy || anno.busy || !S.docs.size) return false;
+    if (opening) {
+      await new Promise(resolve => $('#stage').addEventListener('studio-open-idle', resolve, {once:true}));
+    }
+    // A page turn or automatic fit may still be rendering when Back is clicked.
+    // Wait for the canvas to belong to S.cur before serializing its annotations.
+    await waitForPageRender(revision);
+    if (anno.busy || !S.docs.size) return false;
+    if (await doSaveDraft()) return revision === documentRevision;
   }
   return false;
 }
 async function writeDraft() {
-  if (saveBusy || busy || anno.busy || !S.docs.size) return false;
+  if (opening || saveBusy || busy || anno.busy || !S.docs.size) return false;
   saveBusy = true;
   try {
     saveCurrent();
@@ -170,14 +181,24 @@ async function restoreDraft({ meta, docs }) {
   });
   if (!plan.pages.length) return false;
 
-  S.docs.clear();
-  releasePdfCache();
+  // Prepare all inputs before releasing the open document.
+  const revision = documentRevision;
+  const forms = new Map();
+  const restored = new Map();
   for (const d of plan.docs) {
-    S.docs.set(d.id, { bytes: d.password ? await T.decryptPdf(d.bytes, d.password) : d.bytes, name: d.name });
+    const bytes = d.password ? await T.decryptPdf(d.bytes, d.password) : d.bytes;
+    restored.set(d.id, {bytes, name:d.name});
+    if (!meta.forms || plan.forms.has(d.id)) await registerForm(d.id, bytes, plan.forms.get(d.id), forms);
   }
+  if (opening || revision !== documentRevision) return false;
+  releasePdfCache();
+  S.docs.clear();
+  for (const [id, value] of restored) S.docs.set(id, value);
+  S.title = plan.name;
+  resetDocMeta(plan.name);
   S.pages = plan.pages;
   S.bookmarks = plan.bookmarks;
-  S.formValues = plan.formValues;
+  S.forms = forms;
   S.formDocId = plan.formDocId;
   S.zoom = plan.zoom;
   S.viewMode = plan.viewMode;
@@ -190,7 +211,7 @@ async function restoreDraft({ meta, docs }) {
   document.title = `${plan.name} · PDF Studio`;
   $('#empty-hint').hidden = true;
   await renderThumbs();
-  await showPage(Math.min(meta.cur || 0, S.pages.length - 1), { noSave: true });
+  await showPage(plan.cur, { noSave: true });
   diffMarks.clear();
   diffWhy.clear();
   for (const [i, kind, why] of plan.diffMarks || []) {
@@ -207,56 +228,110 @@ async function restoreDraft({ meta, docs }) {
     S.restoreScroll = false;
     await enterScroll();
   }
-  if (S.formDocId) {
-    try {
-      const f = await readForm(S.docs.get(S.formDocId).bytes);
-      if (f.length) renderFormFields(f);
-    } catch {
-      /* 无表单 */
-    }
-  }
   return true;
 }
 
-async function tryRestoreDraft() {
+const savedBanner = $('#desk-saved');
+async function tryRestoreDraft(ask = true) {
+  const revision = documentRevision;
   try {
     const dr = await D.loadDraft();
-    if (!dr || !dr.meta || !(dr.meta.pages || []).length) return;
-    const min = Math.round((Date.now() - dr.meta.savedAt) / 60000);
-    const when = min < 1 ? '刚刚' : min < 60 ? `${min} 分钟前` : `${Math.round(min / 60)} 小时前`;
-    const nMarks = (dr.meta.diffMarks || []).length;
-    const ok = await confirmDialog(
-      '恢复上次的草稿？',
-      `${dr.meta.name || '未命名'} · ${dr.meta.pages.length} 页 · ${when}保存${nMarks ? ` · 含 ${nMarks} 页比对标记` : ''}。点「取消」会丢弃这份草稿。`
-    );
-    if (!ok) {
-      await D.clearDraft();
+    if (opening || revision !== documentRevision || S.docs.size) return;
+    if (!dr?.meta?.pages?.length) {
+      savedBanner.hidden = true;
+      if (!ask) toast('没有可恢复的草稿。', 'warn');
       return;
     }
-    if (await restoreDraft(dr)) {
-      toast(`已恢复上次编辑的草稿${diffMarks.size ? ` · 含 ${diffMarks.size} 页比对标记` : ''}`, 'ok');
-      dirty = true;
-      doSaveDraft();
-    }
+    const {name, pages, savedAt} = dr.meta;
+    const description = (name || '未命名') + ' · ' + pages.length + ' 页 · ' + fmtRecentTime(savedAt);
+    savedBanner.querySelector('span').textContent = description;
+    savedBanner.hidden = false;
+    if (ask && !await confirmDialog('恢复上次的草稿？',
+      description + '。取消后仍可在工作台恢复，新的自动保存将替换此草稿。')) return;
+    if (revision !== documentRevision) return;
+    if (!await restoreDraft(dr)) throw new Error('草稿缺少可用页面。');
+    toast('已恢复上次编辑的草稿', 'ok');
+    markDirty();
   } catch (e) {
     console.warn('恢复草稿失败', e);
+    toast('无法恢复本机草稿，请检查存储设置或打开原文件。', 'err');
   }
 }
-
-$('#btn-draft-clear').addEventListener('click', async () => {
-  const ok = await confirmDialog('清除本机草稿？', '只删掉自动保存的内容，不影响当前打开的文档。');
-  if (!ok) return;
-  await D.clearDraft();
-  dirty = false;
-  lastSig = quickSig();
-  const st = $('#draft-state');
-  if (st) st.textContent = '草稿已清除';
-  toast('草稿已清除', 'ok');
+$('#saved-restore').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try { await tryRestoreDraft(false); } finally { button.disabled = false; }
 });
 
+async function removeDraft() {
+  const ok = await confirmDialog('删除当前自动保存的草稿？',
+    '不会删除硬盘文件、最近文件或上一个草稿备份。继续编辑时会重新保存。');
+  if (!ok) return;
+  const revision = changeRevision;
+  try {
+    clearTimeout(saveTimer);
+    if (saveBusy) await doSaveDraft();
+    if (revision !== changeRevision) return toast('有新改动，未删除草稿。', 'warn');
+    clearTimeout(saveTimer);
+    await D.clearDraft();
+    savedBanner.hidden = true;
+    if (revision === changeRevision) {
+      dirty = false;
+      lastSig = quickSig();
+      $('#draft-state').textContent = '草稿已清除';
+    }
+    toast('草稿已清除', 'ok');
+  } catch { toast('删除草稿失败，请检查本机存储。','err'); }
+}
+$('#btn-draft-clear').addEventListener('click', removeDraft);
+$('#saved-remove').addEventListener('click', removeDraft);
+
 /* ================= 文档 ================= */
+let searchRevision = 0;
+function resetDocumentSearch() {
+  searchRevision++;
+  clearTimeout(searchTimer);
+  S.searchIndex = null;
+  S.searchAt = -1;
+  S.searchHits = [];
+  S.searchOcc = [];
+  S._searchKey = S._searchQ = '';
+  searchHitsByPage.clear();
+  srOpenPages.clear();
+  if (thumbFilter === 'hit') thumbFilter = 'all';
+  $('#search-input').value = '';
+  $('#search-info').textContent = '';
+  $('#search-results').hidden = true;
+  $('#search-results').replaceChildren();
+}
+
 function releasePdfCache() {
+  $('#desk-saved').hidden = true;
+  // This path is only for whole-document replacement, not appending pages.
   documentRevision++;
+  changeRevision++;
+  clearTimeout(saveTimer);
+  resetDocumentSearch();
+  exitScroll(false);
+  pageHist.length = 0;
+  histAt = -1;
+  syncHistBtns();
+  S.forms.clear();
+  S.formDocId = null;
+  $('#form-source-label').hidden = true;
+  $('#form-source').replaceChildren();
+  renderFormFields([]);
+  $('#form-filter').value = '';
+  $('#ocr-out').textContent = '识别结果会显示在这里';
+  S.text = [];
+  $('#text-layer').replaceChildren();
+  $('#draft-state').textContent = '';
+  lowPageSet.clear();
+  dpiPageCache.clear();
+  diffMarks.clear();
+  diffWhy.clear();
+  pnNoPageSet.clear();
+  srcMeta = { created:'', modified:'' };
   pendingPage = null;
   for (const pdf of S.pdfs.values()) void V.disposeDocument(pdf);
   S.pdfs.clear();
@@ -265,20 +340,47 @@ function releasePdfCache() {
 async function getPdf(docId) {
   if (S.pdfs.has(docId)) return S.pdfs.get(docId);
   const d = S.docs.get(docId);
+  const revision = documentRevision;
   const pdf = await V.openDocument(d.bytes, d.password);
+  if (revision !== documentRevision || S.docs.get(docId) !== d) {
+    await V.disposeDocument(pdf);
+    throw new Error('原文档已关闭。');
+  }
+  if (S.pdfs.has(docId)) {
+    await V.disposeDocument(pdf);
+    return S.pdfs.get(docId);
+  }
   S.pdfs.set(docId, pdf);
   return pdf;
 }
 
 async function openFiles(files, append = false, remember = true) {
+  if (opening || !$('#dialog').hidden) {
+    toast('请先完成当前打开操作。','warn');
+    return false;
+  }
+  opening = true;
+  try { return await importFiles(files, append, remember); }
+  finally {
+    opening = false;
+    $('#stage').dispatchEvent(new Event('studio-open-idle'));
+  }
+}
+
+async function importFiles(files, append, remember) {
+  const revision = documentRevision;
   const list = [...files].filter((f) => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
   if (!list.length) return toast('请选择 PDF 文件');
   const staged = await stagePdfFiles(list, {
     open: V.openDocument, decrypt: T.decryptPdf, dispose: V.disposeDocument,
-    password: (name) => dialog({ title: '需要密码', sub: `${name} 已加密，请输入打开密码`, value: '', multiline: false }),
+    password: (name) => dialog({ title: '需要密码', sub: `${name} 已加密，请输入打开密码`, password:true, multiline:false }),
     fail: (name, error) => toast(`无法打开 ${name}：${error.message || '文件无效'}`, 'err')
   });
-  if (!staged.length) return false;
+  if (staged.length !== list.length || revision !== documentRevision) {
+    await Promise.all(staged.map(item => V.disposeDocument(item.pdf)));
+    if (list.length > 1) toast('有文件未能打开，已取消整批合并。当前文档未改变。', 'err');
+    return false;
+  }
   if (!append) {
     S.pages = [];
     releasePdfCache();
@@ -287,10 +389,11 @@ async function openFiles(files, append = false, remember = true) {
     S.cur = 0;
     S.zoom = 1;
     S.viewMode = 'page';
-    S.formDocId = null;
-    S.formValues = {};
     S.bookmarks = [];
-  } else saveCurrent();
+  } else {
+    saveCurrent();
+    resetDocumentSearch();
+  }
   for (const record of staged) {
     const id = `d${++docSeq}`;
     S.docs.set(id, { bytes: record.bytes, name: record.name });
@@ -299,13 +402,8 @@ async function openFiles(files, append = false, remember = true) {
     for (let i = 0; i < record.pdf.numPages; i++) {
       S.pages.push({ id: `p${++pageSeq}`, docId: id, index: i, extraRot: 0, model: [] });
     }
-    if (!S.formDocId) {
-      try {
-        const fields = await readForm(record.bytes);
-        if (fields.length) { S.formDocId = id; renderFormFields(fields); }
-      } catch { /* 无表单 */ }
-    }
-    if (remember) D.addRecent(record.name, record.original).then(renderRecent).catch(() => {});
+    await registerForm(id, record.bytes);
+    if (remember) D.addRecent(record.name, record.original).catch(() => toast('无法写入最近文件，请检查本机存储空间。','warn'));
   }
   const names = [...S.docs.values()].map((d) => d.name);
   if (!append || !S.title) S.title = names[0] || 'document.pdf';
@@ -349,8 +447,6 @@ async function newDocument() {
   S.zoom = 1;
   S.viewMode = 'page';
   if (S.thumbSel) { S.thumbSel.clear(); paintThumbSel(); }
-  S.formDocId = null;
-  S.formValues = {};
   S.searchIndex = null;
   S.searchHits = [];
   S.searchAt = -1;
@@ -363,7 +459,6 @@ async function newDocument() {
   document.title = '未命名.pdf · PDF Studio';
   $('#empty-hint').hidden = true;
   $('#form-count').textContent = '0';
-  $('#form-fields').innerHTML = '<p class="tip">当前文档没有表单字段。</p>';
   setTool('select');
   await renderThumbs();
   await showPage(0, { noSave: true });
@@ -447,7 +542,7 @@ function histGo(d) {
   if (at < 0 || at >= pageHist.length) return;
   histAt = at;
   syncHistBtns();
-  showPage(pageHist[histAt], { noHist: true, noSave: true });
+  showPage(pageHist[histAt], { noHist: true });
 }
 $('#btn-back')?.addEventListener('click', () => histGo(-1));
 $('#btn-fwd')?.addEventListener('click', () => histGo(1));
@@ -487,6 +582,7 @@ async function showPage(i, opts = {}) {
     anno.load(spec.model || []);
     anno.pageId = spec.id;
     await buildTextLayer(page, base, scale);
+    if (revision !== documentRevision) return;
     updatePageSize(base.width, base.height, rot);
     if (opts.readerReset || previousPage !== S.cur && !opts.readerKeepScroll) {
       if (scrollCtl) scrollCtl.scrollTo(S.cur);
@@ -524,7 +620,9 @@ function normRot(r) {
 }
 
 async function buildTextLayer(page, base, scale) {
+  const revision = documentRevision;
   const items = await V.textItems(page, base);
+  if (revision !== documentRevision) return;
   S.text = items;
   const layer = $('#text-layer');
   layer.innerHTML = '';
@@ -1506,6 +1604,7 @@ function scheduleLowScan() {
 
 async function scanLowPages(limit = 80) {
   if (!S.pages.length) return;
+  const revision = documentRevision;
   const n = Math.min(S.pages.length, limit);
   let changed = false;
   for (let i = 0; i < n; i++) {
@@ -1530,6 +1629,7 @@ async function scanLowPages(limit = 80) {
         if (d) dpiPageCache.set(key, d);
       } catch { continue; }
     }
+    if (revision !== documentRevision) return;
     if (d && d < 150) { lowPageSet.add(i); changed = true; }
   }
   if (changed) { refreshBadges(); refreshLowFilterLabel(); }
@@ -1748,6 +1848,7 @@ const thumbObs=new IntersectionObserver(entries=>{
 thumbBox.addEventListener('scroll',drawVisibleThumbs,{passive:true});new ResizeObserver(drawVisibleThumbs).observe(thumbBox);
 new MutationObserver(drawVisibleThumbs).observe(document.body,{attributes:true,attributeFilter:['class']});
 async function renderThumbs() {
+  syncFormSources();
   const box = $('#thumb-list');
   thumbObs.disconnect();
   thumbGeneration++;thumbQueue.length=0;
@@ -1906,8 +2007,8 @@ async function enterScroll() {
   $('#btn-scroll').classList.add('active');
   await buildScroll();
   await showPage(S.cur, { noSave: true });
-  scrollCtl.scrollTo(S.cur);
-  toast('连续滚动：点任意页切换编辑，右侧缩略图与缩放同步');
+  scrollCtl?.scrollTo(S.cur);
+  if (scrollCtl) toast('连续滚动：点任意页切换编辑，左侧缩略图与缩放同步');
 }
 
 function setFocus(on) {
@@ -1923,9 +2024,10 @@ $('#btn-focus').addEventListener('click', async () => {
   toast(on ? '专注模式：按 Esc 退出' : '已退出专注模式');
 });
 
-function exitScroll() {
+function exitScroll(redraw = true) {
   if (!scrollCtl) return;
-  saveCurrent();
+  scrollBuildSeq++;
+  if (redraw) saveCurrent();
   const wrap = $('#page-wrap'); // 先抓住引用：销毁槽位会把它一起摘下来
   scrollCtl.destroy();
   scrollCtl = null;
@@ -1935,7 +2037,7 @@ function exitScroll() {
   $('#btn-scroll').classList.remove('active');
   $('#viewport').insertBefore(wrap, $('#empty-hint'));
   wrap.style.margin = '';
-  showPage(S.cur, { noSave: true });
+  if (redraw) showPage(S.cur, { noSave: true });
 }
 
 function markActiveThumb() {
@@ -2415,8 +2517,9 @@ $('#btn-insert2').addEventListener('click', insertBlank);
 /* 把一份新文档的全部页插到 at 位置，返回插入的第一页下标 */
 async function addDocPages(bytes, name, at) {
   const id = `d${++docSeq}`;
-  S.docs.set(id, { bytes, name });
   const pdf = await V.openDocument(bytes);
+  S.docs.set(id, { bytes, name });
+  await registerForm(id, bytes);
   S.pdfs.set(id, pdf);
   const n = pdf.numPages;
   for (let k = 0; k < n; k++) {
@@ -3070,43 +3173,87 @@ $('#btn-del-parity').addEventListener('click', () => {
 });
 
 /* ================= 表单 ================= */
+let formCursor = -1;
+async function registerForm(id, bytes, values, forms = S.forms) {
+  try {
+    const fields = await readForm(bytes);
+    if (fields.length && (forms !== S.forms || S.docs.get(id)?.bytes === bytes)) {
+      forms.set(id, {fields, values:Object.assign(Object.create(null), values)});
+    }
+  } catch (error) {
+    if (values && Object.keys(values).length) throw new Error('表单数据未能恢复，已保留原草稿。',{cause:error});
+  }
+}
+
+function syncFormSources() {
+  const ids = [...new Set(S.pages.map(p => p.docId))].filter(id => S.forms.has(id));
+  const select = $('#form-source');
+  select.replaceChildren(...ids.map((id,i) => new Option((i + 1) + '. ' + S.docs.get(id).name, id)));
+  $('#form-source-label').hidden = ids.length < 2;
+  const id = ids.includes(S.formDocId) ? S.formDocId : ids[0] || null;
+  select.value = id || '';
+  if (S.formDocId !== id || (id && S.formFieldsCache !== S.forms.get(id).fields)) selectForm(id);
+}
+
+function selectForm(id) {
+  S.formDocId = id;
+  $('#form-filter').value = '';
+  renderFormFields(S.forms.get(id)?.fields || []);
+}
+$('#form-source').addEventListener('change', event => {
+  selectForm(event.target.value);
+  markDirty();
+});
+
+function filterFormFields() {
+  const query = $('#form-filter').value.trim().toLowerCase();
+  const fields = S.formFieldsCache || [];
+  const rows = $$('#form-fields .field');
+  let shown = 0;
+  rows.forEach((row,i) => {
+    row.hidden = !fields[i].name.toLowerCase().includes(query);
+    if (!row.hidden) shown++;
+  });
+  $('#form-empty').hidden = !fields.length || !!shown;
+}
+$('#form-filter').addEventListener('input', () => { formCursor = -1; filterFormFields(); });
+
 function renderFormFields(fields) {
+  formCursor = -1;
   S.formFieldsCache = fields;
+  $('#form-actions').hidden = !fields.length;
   $('#form-count').textContent = fields.length;
   const box = $('#form-fields');
-  box.innerHTML = '';
+  box.innerHTML = fields.length ? '' : '<p class="tip">当前文档没有表单字段。</p>';
   for (const f of fields) {
     const row = document.createElement('div');
     row.className = 'field';
     const label = document.createElement('label');
     label.textContent = f.name;
-    label.title = `${f.name} (${f.type})`;
-    let input;
-    if (f.type === 'PDFCheckBox') {
-      input = document.createElement('input');
+    label.title = f.name + ' (' + f.type + ')';
+    const value = fieldValue(f, S.formValues);
+    const checkbox = f.type === 'PDFCheckBox';
+    const choice = f.options?.length > 0;
+    const input = document.createElement(choice ? 'select' : 'input');
+    input.id = 'form-value-' + box.childElementCount;
+    label.htmlFor = input.id;
+    if (checkbox) {
       input.type = 'checkbox';
-      input.checked = !!f.value;
-      input.addEventListener('change', () => { S.formValues[f.name] = input.checked; });
-    } else if (f.options && f.options.length) {
-      input = document.createElement('select');
-      const empty = document.createElement('option');
-      empty.value = '';
-      empty.textContent = '—';
-      input.appendChild(empty);
-      f.options.forEach((o) => {
-        const op = document.createElement('option');
-        op.value = o;
-        op.textContent = o;
-        input.appendChild(op);
-      });
-      input.value = f.value || '';
-      input.addEventListener('change', () => { S.formValues[f.name] = input.value; });
+      input.checked = !!value;
     } else {
-      input = document.createElement('input');
-      input.type = 'text';
-      input.value = f.value || '';
-      input.addEventListener('input', () => { S.formValues[f.name] = input.value; });
+      if (choice) {
+        input.append(new Option('—',''));
+        for (const option of f.options) input.append(new Option(option,option));
+      } else input.type = 'text';
+      input.value = value ?? '';
     }
+    input.addEventListener(checkbox || choice ? 'change' : 'input', () => {
+      if (f.readOnly) return;
+      S.formValues[f.name] = checkbox ? input.checked : input.value;
+      mark();
+      updateFormProgress(fields);
+      markDirty();
+    });
     const tShort = { PDFTextField: '文本', PDFCheckBox: '复选', PDFDropdown: '下拉', PDFRadioGroup: '单选', PDFOptionList: '列表' }[f.type] || '文本';
     if (f.required) {
       const star = document.createElement('i');
@@ -3124,21 +3271,14 @@ function renderFormFields(fields) {
     badge.className = 'ftype';
     badge.textContent = tShort;
     badge.title = `${f.name}（${f.type}）`;
-    const mark = () => {
-      const v = S.formValues[f.name];
-      const filled = f.type === 'PDFCheckBox' ? !!v || (v === undefined && !!f.value) : String(v === undefined ? f.value : v).length > 0;
-      row.classList.toggle('filled', filled);
-    };
-    input.addEventListener('change', mark);
-    input.addEventListener('input', mark);
-    input.addEventListener('change', () => updateFormProgress(S.formFieldsCache || fields));
-    input.addEventListener('input', () => updateFormProgress(S.formFieldsCache || fields));
+    const mark = () => row.classList.toggle('filled', fieldFilled(f, S.formValues));
     row.appendChild(label);
     row.appendChild(input);
     row.appendChild(badge);
     box.appendChild(row);
     mark();
   }
+  filterFormFields();
   updateFormProgress(fields);
 }
 
@@ -3148,31 +3288,28 @@ function focusNextEmptyField() {
   const list = S.formFieldsCache || [];
   if (!list.length) return toast('这份文件没有表单字段', 'warn');
   const rows = [...document.querySelectorAll('#form-fields .field')];
-  const unfilled = (f) => {
-    if (f.readOnly) return false;
-    const v = S.formValues[f.name];
-    if (f.type === 'PDFCheckBox') return !(v === 'true' || v === true);
-    return !(v != null && String(v).trim() !== '');
-  };
-  const reqEmpty = list.filter((f) => f.required && unfilled(f));
-  const anyEmpty = list.filter(unfilled);
-  const cands = reqEmpty.length ? reqEmpty : anyEmpty;
-  if (!cands.length) return toast('这一份的字段都填好了', 'ok');
-  /* 从当前焦点那一行往后找，连点会依次走完所有未填，不会卡在同一个 */
-  const focusRow = document.activeElement && document.activeElement.closest ? document.activeElement.closest('#form-fields .field') : null;
-  const focusIdx = focusRow ? rows.indexOf(focusRow) : -1;
-  const after = cands.filter((f) => list.indexOf(f) > focusIdx);
-  const pick = after[0] || cands[0];
-  const idx = list.indexOf(pick);
+  const unfilled = f => !f.readOnly && !fieldFilled(f, S.formValues);
+  const required = [], empty = [];
+  list.forEach((f, i) => {
+    if (unfilled(f)) (f.required ? required : empty).push(i);
+  });
+  const candidates = required.length ? required : empty;
+  if (!candidates.length) return toast('这一份的字段都填好了', 'ok');
+  const focusRow = document.activeElement?.closest('#form-fields .field');
+  const focusIdx = focusRow ? rows.indexOf(focusRow) : formCursor;
+  const idx = candidates.find(i => i > focusIdx) ?? candidates[0];
+  const pick = list[idx];
   const row = rows[idx];
   if (!row) return;
+  formCursor = idx;
+  if (row.hidden) { $('#form-filter').value = ''; filterFormFields(); }
   const input = row.querySelector('input, select, textarea');
   row.scrollIntoView({ block: 'nearest' });
   if (input) { input.focus({ preventScroll: true }); if (input.select) input.select(); }
   row.classList.remove('flash');
   void row.offsetWidth;
   row.classList.add('flash');
-  toast(`${pick.required ? '必填' : '空着'}：${pick.name}${reqEmpty.length > 1 ? '（还剩 ' + reqEmpty.length + ' 个必填）' : ''}`, 'ok');
+  toast(`${pick.required ? '必填' : '空着'}：${pick.name}${required.length > 1 ? '（还剩 ' + required.length + ' 个必填）' : ''}`, 'ok');
 }
 
 function updateFormProgress(fields) {
@@ -3186,20 +3323,18 @@ function updateFormProgress(fields) {
     if (nextBtn) nextBtn.hidden = true;
     return;
   }
-  if (nextBtn) nextBtn.hidden = false;
   let filled = 0;
   let preset = 0;
-  const editable = fields.filter((f) => !f.readOnly);
+  let total = 0;
   for (const f of fields) {
     if (f.readOnly) continue;
+    total++;
     const v = S.formValues[f.name];
-    const val = v === undefined ? f.value : v;
-    const on = f.type === 'PDFCheckBox' ? !!val : String(val || '').length > 0;
+    const on = fieldFilled(f, S.formValues);
     if (on) filled += 1;
     if (on && v === undefined) preset += 1;
   }
   el.hidden = false;
-  const total = editable.length;
   const roN = fields.length - total;
   const roTxt = roN ? ` · 只读 ${roN} 个不计` : '';
   el.textContent = total === 0
@@ -3208,7 +3343,9 @@ function updateFormProgress(fields) {
       ? ` · 已填 ${filled} / ${total}（都是原文预填）${roTxt}`
       : ` · 已填 ${filled} / ${total}${roTxt}`;
   el.classList.toggle('full', total > 0 && filled === total);
-  if (btn) btn.hidden = !filled;
+  if (nextBtn) nextBtn.hidden = total === 0;
+  if (btn) btn.hidden = total === 0;
+  $('#btn-form-reset').disabled = !Object.keys(S.formValues).length;
 }
 
 /* ================= OCR ================= */
@@ -3216,6 +3353,7 @@ $('#btn-ocr').addEventListener('click', async () => {
   if (!S.pages.length) return toast('先新建或打开一个文档');
   const btn = $('#btn-ocr');
   const out = $('#ocr-out');
+  const revision = documentRevision;
   btn.disabled = true;
   out.textContent = '正在加载本地识别引擎和语言包…';
   try {
@@ -3228,8 +3366,9 @@ $('#btn-ocr').addEventListener('click', async () => {
     const lang = $('#ocr-lang').value;
     const { recognize } = await loadOcr();
     const { text } = await recognize(cv, lang, (p) => {
-      out.textContent = `识别中… ${Math.round(p * 100)}%`;
+      if (revision === documentRevision) out.textContent = `识别中… ${Math.round(p * 100)}%`;
     });
+    if (revision !== documentRevision) return;
     out.innerHTML = '';
     const ta = document.createElement('textarea');
     ta.setAttribute('aria-label', 'OCR 识别结果');
@@ -3246,7 +3385,7 @@ $('#btn-ocr').addEventListener('click', async () => {
     out.appendChild(copy);
   } catch (e) {
     console.error(e);
-    out.textContent = '识别失败，请检查站点的 OCR 资源后重试：' + e.message;
+    if (revision === documentRevision) out.textContent = '识别失败，请检查站点的 OCR 资源后重试：' + e.message;
   } finally {
     btn.disabled = false;
   }
@@ -3401,10 +3540,13 @@ async function bakePdf({ subset = null, annot = true, watermark = true, pageno =
   }
 
   const sources = new Map();
-  for (const [id, d] of S.docs) sources.set(id, d.bytes);
-  if (S.formDocId && Object.keys(S.formValues).length && S.docs.has(S.formDocId)) {
-    const nb = await applyForm(S.docs.get(S.formDocId).bytes, S.formValues, preserveEditable ? false : $('#opt-flatten').checked);
-    sources.set(S.formDocId, nb);
+  // Only materialize the inputs used by the chosen pages (including split exports).
+  const flatten = !preserveEditable && $('#opt-flatten').checked;
+  for (const id of new Set(list.map(p => p.docId))) {
+    const {bytes} = S.docs.get(id);
+    const form = S.forms.get(id);
+    sources.set(id, form && (flatten || Object.keys(form.values).length)
+      ? await applyForm(bytes, form.values, flatten) : bytes);
   }
 
   const wmText = $('#wm-text').value.trim();
@@ -3601,12 +3743,12 @@ async function doExport(subset) {
         worseNow += 1;
       }
       if (worseNow) issues.push(`• ${worseNow} 页比上次体检变差（缩略图上有红色「差」角标）`);
-      const missReq = (S.formFieldsCache || []).filter((f) => {
-        if (!f.required || f.readOnly) return false;
-        const v = S.formValues[f.name];
-        const val = v === undefined ? f.value : v;
-        return f.type === 'PDFCheckBox' ? !val : !String(val || '').trim();
-      });
+      const missReq = [];
+      for (const id of new Set(list.map(p => p.docId))) {
+        const form = S.forms.get(id);
+        if (form) missReq.push(...form.fields.filter(f =>
+          f.required && !f.readOnly && !fieldFilled(f, form.values)));
+      }
       if (missReq.length) {
         issues.push(`• 还有 ${missReq.length} 个必填字段没填：${missReq.slice(0, 4).map((f) => f.name).join('、')}${missReq.length > 4 ? ' 等' : ''}`);
       }
@@ -3764,8 +3906,10 @@ $('#btn-png').addEventListener('click', async () => {
 /* ================= 搜索 ================= */
 async function ensureSearchIndex() {
   if (S.searchIndex) return S.searchIndex;
+  const revision = searchRevision;
   const idx = [];
   for (let i = 0; i < S.pages.length; i++) {
+    if (revision !== searchRevision) return [];
     const spec = S.pages[i];
     try {
       const doc = await getPdf(spec.docId);
@@ -3796,6 +3940,7 @@ async function ensureSearchIndex() {
       idx.push({ i, text: '', segs: [], starts: [] });
     }
   }
+  if (revision !== searchRevision) return [];
   S.searchIndex = idx;
   return idx;
 }
@@ -4052,7 +4197,9 @@ async function runSearch(step) {
   const selKey = searchScope === 'sel' ? [...((S.thumbSel && S.thumbSel.size) ? S.thumbSel : [S.cur])].sort((a, b) => a - b).join(',') : '';
   const qk = `${q}|${searchScope}|${searchScope === 'page' ? S.cur : ''}|${selKey}`;
   if (!S.searchHits.length || S._searchKey !== qk) {
+    const revision = searchRevision;
     const idx = searchScopeIdx(await ensureSearchIndex());
+    if (revision !== searchRevision || $('#search-input').value.trim() !== q) return;
     S._searchKey = qk;
     S._searchQ = q;
     const one = searchRe(q, false);
@@ -5768,6 +5915,7 @@ async function setDocument(bytes, name) {
   S.docs.clear();
   S.docs.set(id, { bytes, name });
   S.pdfs.set(id, pdf);
+  await registerForm(id, bytes);
   S.pages = [];
   for (let i = 0; i < pdf.numPages; i++) {
     S.pages.push({ id: `p${++pageSeq}`, docId: id, index: i, extraRot: 0, model: [] });
@@ -5776,8 +5924,6 @@ async function setDocument(bytes, name) {
   S.zoom = 1;
   S.viewMode = 'page';
   if (S.thumbSel) { S.thumbSel.clear(); paintThumbSel(); }
-  S.formDocId = null;
-  S.formValues = {};
   S.searchIndex = null;
   S.searchHits = [];
   S.searchAt = -1;
@@ -5790,7 +5936,6 @@ async function setDocument(bytes, name) {
   document.title = `${name} · PDF Studio`;
   $('#empty-hint').hidden = true;
   $('#form-count').textContent = '0';
-  $('#form-fields').innerHTML = '<p class="tip">当前文档没有表单字段。</p>';
   resetDocMeta(name);
   srcMeta = { created: '', modified: '' };
   await renderThumbs();
@@ -7204,7 +7349,7 @@ ${body}
 /* ---------- 加密 / 解密 ---------- */
 $('#btn-encrypt').addEventListener('click', async () => {
   if (!needDoc()) return;
-  const pw = await dialog({ title: '设置打开密码', sub: '导出后的 PDF 需要该密码才能打开（AES-256）', value: '' });
+  const pw = await dialog({ title: '设置打开密码', sub: '导出后的 PDF 需要该密码才能打开，请妥善保管。', password:true, multiline:false });
   if (!pw) return;
   try {
     const bytes = await bakePdf();
@@ -7223,7 +7368,7 @@ $('#btn-decrypt').addEventListener('click', async () => {
   const spec = S.pages[0];
   const raw = S.docs.size === 1 ? S.docs.get(spec.docId).bytes : await bakePdf();
   if (!T.isEncrypted(raw)) return toast('当前文档没有加密', 'ok');
-  const pw = await dialog({ title: '移除密码', sub: '输入当前 PDF 的打开密码', value: '' });
+  const pw = await dialog({ title: '移除密码', sub: '输入当前 PDF 的打开密码', password:true, multiline:false });
   if (!pw) return;
   try {
     const out = await T.decryptPdf(raw, pw);
@@ -9411,37 +9556,8 @@ function csvCell(v) {
   return `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
 }
 
-function parseCsvLine(line) {
-  const out = [];
-  let cur = '';
-  let q = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (q) {
-      if (c === '"' && line[i + 1] === '"') {
-        cur += '"';
-        i++;
-      } else if (c === '"') q = false;
-      else cur += c;
-    } else if (c === '"') q = true;
-    else if (c === ',') {
-      out.push(cur);
-      cur = '';
-    } else cur += c;
-  }
-  out.push(cur);
-  return out;
-}
-
-async function currentFormFields() {
-  const docId = S.formDocId || (S.pages[S.cur] && S.pages[S.cur].docId);
-  const rec = docId && S.docs.get(docId);
-  if (!rec) return [];
-  try {
-    return await readForm(rec.bytes);
-  } catch {
-    return [];
-  }
+function currentFormFields() {
+  return S.formDocId ? S.formFieldsCache || [] : [];
 }
 
 $('#btn-form-next')?.addEventListener('click', () => {
@@ -9449,83 +9565,50 @@ $('#btn-form-next')?.addEventListener('click', () => {
   focusNextEmptyField();
 });
 
-$('#btn-form-clear')?.addEventListener('click', () => {
-  if (!needDoc()) return;
-  const n = Object.keys(S.formValues).length;
-  if (!n) return toast('还没有填过任何字段');
-  S.formValues = {};
-  const box = $('#form-fields');
-  if (box) {
-    box.querySelectorAll('.field').forEach((row) => {
-      row.classList.remove('filled');
-      const inp = row.querySelector('input, select');
-      if (!inp) return;
-      if (inp.type === 'checkbox') inp.checked = false;
-      else inp.value = '';
-      inp.dataset.cleared = '1';
-    });
-  }
-  updateFormProgress(S.formFieldsCache || []);
-  toast(`已清空 ${n} 个字段的填写`, 'ok');
-});
+async function replaceFormValues(reset) {
+  const fields = currentFormFields();
+  if (!fields.length) return toast('当前文档没有表单字段');
+  const revision = documentRevision;
+  if (!await confirmDialog(reset ? '恢复原始填写？' : '清空可填写字段？',
+    reset ? '将撤销本次填写和 CSV 导入，恢复 PDF 原有的表单值。' : '可编辑字段将变为空，包括原文预填值。可用“恢复原值”还原。')) return;
+  if (revision !== documentRevision || fields !== currentFormFields()) return;
+  S.forms.get(S.formDocId).values = Object.assign(Object.create(null), reset ? {} : clearedForm(fields));
+  renderFormFields(fields);
+  markDirty();
+  toast(reset ? '已恢复原值' : '已清空可填写字段', 'ok');
+}
+$('#btn-form-clear').addEventListener('click', () => replaceFormValues(false));
+$('#btn-form-reset').addEventListener('click', () => replaceFormValues(true));
 
 $('#btn-form-csv').addEventListener('click', async () => {
   if (!needDoc()) return;
-  const fields = await currentFormFields();
+  const fields = currentFormFields();
   if (!fields.length) return toast('当前文档没有表单字段', 'err');
   const lines = ['字段名,类型,值'];
   for (const f of fields) {
-    const v = S.formValues[f.name] !== undefined ? S.formValues[f.name] : f.value;
+    const v = fieldValue(f, S.formValues);
     lines.push([csvCell(f.name), csvCell(f.type), csvCell(v)].join(','));
   }
-  download(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' }), baseName(currentName(), '-表单数据.csv'));
+  download(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' }), baseName(S.docs.get(S.formDocId).name, '-表单数据.csv'));
   toast(`已导出 ${fields.length} 个字段`, 'ok');
 });
 
 $('#btn-form-load').addEventListener('click', () => {
   if (!needDoc()) return;
+  const revision = documentRevision;
+  const fields = currentFormFields();
+  if (!fields.length) return toast('当前文档没有可导入的表单字段。','err');
   pickFiles('.csv,text/csv', false, async (files) => {
     try {
-      const txt = (await files[0].text()).replace(/^\ufeff/, '');
-      const rows = txt.split(/\r?\n/).filter((r) => r.trim());
-      if (rows.length < 2) return toast('CSV 里没有数据行', 'err');
-      const fields = await currentFormFields();
-      if (!fields.length) return toast('当前文档没有表单字段，先确认打开的是带表单的那份', 'err');
-      // 表头列位置不固定：认「字段名/名称/name」「值/内容/value」两类，认不出就按老规矩取第 1、3 列
-      const head = parseCsvLine(rows[0]).map((c) => c.trim().toLowerCase());
-      const findCol = (names, dflt) => {
-        const k = head.findIndex((h) => names.includes(h));
-        return k >= 0 ? k : dflt;
-      };
-      const colName = findCol(['字段名', '名称', '名字', 'name', 'field'], 0);
-      const colVal = findCol(['值', '内容', 'value', 'val'], Math.min(2, head.length - 1));
-      const byName = new Map(fields.map((f) => [f.name, f]));
-      const inputs = [...document.querySelectorAll('#form-fields .field')];
-      const rowOf = new Map();
-      inputs.forEach((row, i) => { if (fields[i]) rowOf.set(fields[i].name, row); });
-      let n = 0, miss = 0, bad = 0;
-      for (let i = 1; i < rows.length; i++) {
-        const c = parseCsvLine(rows[i]);
-        const name = (c[colName] || '').trim();
-        if (!name) continue;
-        const f = byName.get(name);
-        if (!f) { miss++; continue; }
-        let v = c[colVal] !== undefined ? c[colVal] : '';
-        if (f.options && f.options.length && v && !f.options.includes(v)) { bad++; continue; }
-        if (f.type === 'PDFCheckBox') v = v === 'true' || v === '1' || v === '是' || v === 'yes';
-        S.formValues[f.name] = v;
-        const row = rowOf.get(f.name);
-        const el = row && row.querySelector('input, select');
-        if (el && !el.disabled) {
-          if (el.type === 'checkbox') el.checked = !!v;
-          else el.value = v;
-          row.classList.toggle('filled', f.type === 'PDFCheckBox' ? !!v : String(v).length > 0);
-        }
-        n++;
+      const {changes,skipped} = importFormCsv(await files[0].text(),fields);
+      if (revision !== documentRevision || fields !== currentFormFields()) throw new Error('文档已切换，请重新导入。');
+      const count = Object.keys(changes).length;
+      if (count) {
+        Object.assign(S.formValues, changes);
+        renderFormFields(fields);
+        markDirty();
       }
-      updateFormProgress(S.formFieldsCache || fields);
-      const extra = [miss ? `${miss} 个字段名对不上` : '', bad ? `${bad} 个值不在下拉选项里` : ''].filter(Boolean);
-      toast(`已导入 ${n} 个字段值${extra.length ? '（' + extra.join('，') + '）' : ''}，导出时生效`, extra.length ? 'warn' : 'ok');
+      toast('已导入 ' + count + ' 个字段' + (skipped ? '，跳过 ' + skipped + ' 行（只读、无效或未匹配）' : '') + '。', skipped ? 'warn' : 'ok');
     } catch (e) { fail(e, '导入失败'); }
   });
 });
@@ -10453,71 +10536,7 @@ $('#btn-annots').addEventListener('click', () => {
 });
 
 /* ================= 最近打开的文件 ================= */
-/* 卡片右键：不用打开左上角的「最近」也能清掉这一条 */
-function recentCardMenu(x, y, rec, list) {
-  document.querySelectorAll('.ctx-menu').forEach((m) => { if (m.id !== 'thumb-menu') m.remove(); });
-  const menu = document.createElement('div');
-  menu.className = 'ctx-menu';
-  document.body.appendChild(menu);
-  const items = [
-    { group: rec.name },
-    { text: '从最近列表移除这条', hint: '只删这份记录，不影响硬盘上的文件', run: async () => {
-      await D.removeRecent(rec.id).catch(() => {});
-      await renderEmptyRecent();
-      toast('已从最近列表移除', 'ok');
-    } },
-  ];
-  if (list.length > 1) {
-    items.push({ text: `清空全部 ${list.length} 条`, run: async () => {
-      for (const it of list) await D.removeRecent(it.id).catch(() => {});
-      await renderEmptyRecent();
-      toast(`已清空 ${list.length} 条最近记录`, 'ok');
-    } });
-  }
-  renderCtxMenu(menu, items, x, y);
-  setTimeout(() => {
-    const off = (ev) => {
-      if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('mousedown', off, true); }
-    };
-    document.addEventListener('mousedown', off, true);
-  }, 0);
-}
-
-/* 空白页上的「继续上次」卡片：没有文档时最想点的就是刚才那份 */
-async function renderEmptyRecent() {
-  const box = $('#eh-recent');
-  if (!box) return;
-  const list = await D.listRecent().catch(() => []);
-  if (!list.length) { box.hidden = true; box.innerHTML = ''; return; }
-  box.replaceChildren();
-  list.forEach((r) => {
-    const b = document.createElement('button');
-    b.className = 'desk-row';
-    b.title = `${r.name}\n${fmtRecentTime(r.at)} · ${(r.size / 1048576).toFixed(1)}MB`;
-    b.innerHTML = '<span><i>PDF</i></span><span></span><span></span><span>打开 →</span>';
-    b.children[0].append(document.createTextNode(r.name));
-    b.children[1].textContent = r.size < 1048576 ? Math.ceil(r.size / 1024) + ' KB' : (r.size / 1048576).toFixed(1) + ' MB';
-    b.children[2].textContent = fmtRecentTime(r.at);
-    b.addEventListener('click', async () => {
-      const rec = await D.getRecent(r.id).catch(() => null);
-      if (!rec) return toast('这条记录已失效', 'err');
-      await openFiles([new File([rec.bytes], rec.name, { type: 'application/pdf' })]);
-    });
-    b.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      recentCardMenu(e.clientX, e.clientY, r, list);
-    });
-    box.appendChild(b);
-  });
-  box.hidden = false;
-}
-
-function fmtRecentTime(t) {
-  const d = new Date(t);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
+const library = initLibrary({store:D, open:openFiles, confirm:confirmDialog, toast});
 
 async function renderRecent() {
   const box = $('#recent-drop');
@@ -10537,22 +10556,23 @@ async function renderRecent() {
     name.textContent = r.name;
     const size = document.createElement('span');
     size.className = 'r-size';
-    size.textContent = `${(r.size / 1048576).toFixed(1)}MB`;
+    size.textContent = formatSize(r.size);
     const del = document.createElement('button');
     del.className = 'r-del';
     del.textContent = '✕';
     del.title = '从最近列表移除（不影响已保存文件）';
     del.addEventListener('click', async (e) => {
       e.stopPropagation();
-      await D.removeRecent(r.id).catch(() => {});
-      renderRecent();
+      if (!await confirmDialog('移除最近文件？', '仅移除「' + r.name + '」的本机副本，不影响硬盘原件和草稿。')) return;
+      try { await D.removeRecent(r.id); await renderRecent(); }
+      catch { toast('无法移除这条记录。','err'); }
     });
     row.append(name, size, del);
     row.addEventListener('click', async () => {
       box.hidden = true;
-      const rec = await D.getRecent(r.id).catch(() => null);
+      const rec = await D.getRecent(r.id, true).catch(() => null);
       if (!rec) return toast('这条记录已失效', 'err');
-      await openFiles([new File([rec.bytes], rec.name, { type: 'application/pdf' })]);
+      await openFiles([rec]);
     });
     box.appendChild(row);
   }
@@ -10569,7 +10589,6 @@ $('#btn-recent').addEventListener('click', async (e) => {
   }
 });
 
-renderEmptyRecent();
 
 document.addEventListener('click', (e) => {
   const box = $('#recent-drop');
@@ -11199,11 +11218,11 @@ updateChrome();
 if (import.meta.env.DEV) window.__pdfStudio = { S, anno, showPage, addDocPages, whitePointCanvas, grayCanvas, bwCanvas };
 setInterval(draftWatch, 6000);
 window.addEventListener('pagehide', () => {
-  if (S.docs.size) doSaveDraft();
+  if (S.docs.size && (dirty || quickSig() !== lastSig)) doSaveDraft();
 });
 initSidebarViews();
 initDesk({
-  store: D, save: flushDraft, renderRecent: renderEmptyRecent, toast,
+  store: D, save: flushDraft, library, toast,
   hasDocument: () => S.pages.length > 0,
   choose: (multiple, receive) => pickFiles('application/pdf,.pdf', multiple, receive),
   open: openFiles, reveal: btn => rbGo({ btn, tab: btn.closest('.rb-panel').dataset.panel })

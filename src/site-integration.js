@@ -53,7 +53,7 @@ export async function initSiteIntegration({ openFiles, hasDocument, exportPdf, s
       if (!backup) throw new Error('没有可恢复的上一个草稿。');
       if (hasDocument() && !await saveDraft()) throw new Error('当前草稿尚未保存，请稍后再试。');
       await store.backupDraft();
-      await restoreDraft(backup);
+      if (!await restoreDraft(backup)) throw new Error('备份没有可恢复的页面。');
       if (!await saveDraft()) throw new Error('已恢复文档，但本机保存失败，请及时下载。');
       notify('已恢复上一个工作台草稿。', 'ok');
     } catch (error) { notify(error.message, 'err'); }

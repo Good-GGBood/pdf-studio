@@ -3,6 +3,7 @@
 /** S → 可序列化草稿（page.doc 存 docId 在 docIds 里的下标，避免 docId 变化失效） */
 export function buildDraftMeta(S, name, marks = []) {
   const ids = [...S.docs.keys()];
+  const indexes = new Map(ids.map((id,i) => [id,i]));
   return {
     savedAt: Date.now(),
     name,
@@ -11,12 +12,14 @@ export function buildDraftMeta(S, name, marks = []) {
     viewMode: S.viewMode || 'legacy',
     scroll: !!S.scroll,
     bookmarks: S.bookmarks || [],
-    formValues: S.formValues || {},
+    // The legacy active-form keys let older builds recover the selected source.
+    formValues: { ...S.formValues },
+    forms: S.forms ? [...S.forms].map(([id,form]) => ({doc:indexes.get(id), values:{...form.values}})) : undefined,
     formDocId: S.formDocId || null,
     diffMarks: marks,
     docIds: ids,
     pages: S.pages.map((p) => ({
-      doc: ids.indexOf(p.docId),
+      doc: indexes.get(p.docId) ?? -1,
       index: p.index,
       extraRot: p.extraRot,
       model: p.model || []
@@ -59,11 +62,17 @@ export function planDraftRestore(meta, docs, ids) {
   }
 
   const fi = (meta.docIds || []).indexOf(meta.formDocId);
+  const forms = new Map();
+  for (const item of meta.forms || []) {
+    if (mapped[item.doc]) forms.set(mapped[item.doc], item.values || {});
+  }
+  if (mapped[fi] && !forms.has(mapped[fi])) forms.set(mapped[fi], meta.formValues || {});
   return {
     docs: restored,
+    forms,
     pages,
     formDocId: fi >= 0 ? mapped[fi] || null : null,
-    cur: 0,
+    cur: Number.isInteger(meta.cur) ? Math.max(0, Math.min(meta.cur, pages.length - 1)) : 0,
     zoom: meta.zoom || 1,
     viewMode: ['page','width','custom','legacy'].includes(meta.viewMode) ? meta.viewMode : 'legacy',
     scroll: !!meta.scroll,

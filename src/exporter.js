@@ -768,12 +768,14 @@ export async function applyForm(bytes, values, flatten) {
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
   const form = doc.getForm();
   for (const f of form.getFields()) {
+    if (f.isReadOnly() || !Object.hasOwn(values, f.getName())) continue;
     const v = values[f.getName()];
     if (v === undefined || v === null) continue;
     const type = fieldType(f);
     try {
       if (type === 'PDFTextField') f.setText(String(v));
       else if (type === 'PDFCheckBox') (v ? f.check() : f.uncheck());
+      else if (v === '' && ['PDFDropdown', 'PDFOptionList', 'PDFRadioGroup'].includes(type)) f.clear();
       else if (type === 'PDFDropdown') f.select(String(v));
       else if (type === 'PDFRadioGroup') f.select(String(v));
       else if (type === 'PDFOptionList') f.select(Array.isArray(v) ? v.map(String) : [String(v)]);
