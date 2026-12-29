@@ -39,6 +39,8 @@ import { initSiteIntegration } from './site-integration.js';
 import { stagePdfFiles, createPdfPicker } from './open-files.js';
 import { persistDraftVersion, shareDraftSave } from './draft-save.js';
 import { outlinePages } from './pdf-outline.js';
+import { initBookmarks } from './bookmark-panel.js';
+import { normalizeTree } from './bookmark-tree.js';
 import { createTextEditor } from './text-edit.js';
 
 /* ================= 状态 ================= */
@@ -223,7 +225,7 @@ async function restoreDraft({ meta, docs }) {
   S.title = plan.name;
   resetDocMeta(plan.name);
   S.pages = plan.pages;
-  S.bookmarks = plan.bookmarks;
+  S.bookmarks = normalizeTree(plan.bookmarks);
   pageLabels = meta.pageLabels || [];
   pnNoPageSet = new Set(meta.noPageNumber || []);
   S.forms = forms;
@@ -333,6 +335,13 @@ function releasePdfCache() {
   syncHistBtns();
   pageLabels = [];
   pageLabelTxt = [];
+  bookmarks.reset();
+  const menu = $('#thumb-menu');
+  if (menu) {
+    menu.hidden = true;
+    menu.__opener = menu.__anchor = null;
+    menu.replaceChildren();
+  }
   $('#outline-list').replaceChildren();
   $('#annots-list').replaceChildren();
   annotSel.clear();
@@ -421,6 +430,7 @@ async function importFiles(files, append, remember) {
     S.bookmarks = [];
   } else {
     saveCurrent();
+    bookmarks.reset();
     resetDocumentSearch();
   }
   for (const record of staged) {
@@ -459,6 +469,7 @@ async function importFiles(files, append, remember) {
     }
   }
   await renderThumbs();
+  if (append && !$('#outline-list').hidden) renderOutline();
   await showPage(append ? S.pages.length - 1 : 0, { noSave: true });
   scanLowPages().catch(() => {});
   wireRangeChecks();
@@ -737,7 +748,7 @@ function updateChrome() {
   markActiveOutline();
   // 目录开了「只看本页」时，翻页要重算列表，否则显示的上一页的书签
   const oc = $('#outline-list .ol-curonly input');
-  if (oc && oc.checked && !$('#outline-list').hidden) renderOutline();
+  if (oc?.checked && !$('#outline-list').hidden && oc.dataset.page !== String(S.cur)) renderOutline();
 }
 
 /* 状态栏标注计数：当前页 / 全文 */
@@ -1746,7 +1757,9 @@ function applyThumbFilter() {
 /* 书签面板里高亮「当前页」所在的书签 */
 function markActiveOutline() {
   $$('#outline-list .ol-item').forEach((el) => {
-    el.classList.toggle('cur', el.dataset.page != null && +el.dataset.page === S.cur);
+    const active = +el.dataset.page === S.cur;
+    el.classList.toggle('cur',active);
+    if (active) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
   });
 }
 
@@ -2571,28 +2584,12 @@ async function addDocPages(bytes, name, at) {
   for (const page of S.pages) if (page.docId !== id) page.model = remapLinks(page.model || [],mapping);
   remapPageData(mapping);
   markDirty();
-  // 新文档自带的目录也一起带进来（合并合同 / 附件时目录不会丢）
-  try {
-    const ol = await pdf.getOutline();
-    if (ol && ol.length) {
-      const rows = [];
-      const walk = async (items, depth) => {
-        for (const it of items) {
-          let idx = 0;
-          try {
-            const dest = typeof it.dest === 'string' ? await pdf.getDestination(it.dest) : it.dest;
-            const ref = dest && dest[0];
-            if (ref) idx = await pdf.getPageIndex(ref);
-          } catch { idx = 0; }
-          rows.push({ title: String(it.title || '未命名').trim() || '未命名', page: at + clamp(idx, 0, n - 1), depth: Math.min(4, depth) });
-          if (it.items && it.items.length) await walk(it.items, depth + 1);
-        }
-      };
-      await walk(ol, 1);
-      S.bookmarks.push({ title: baseName(name, '') || '合并文档', page: at, depth: 0 });
-      S.bookmarks.push(...rows);
-    }
-  } catch (e) { console.error(e); }
+  const imported = await outlinePages(pdf,at);
+  if (imported.length) {
+    S.bookmarks.push({title:baseName(name,'') || '合并文档',page:at,depth:0});
+    S.bookmarks.push(...imported.map(row => ({...row,depth:Math.min(4,row.depth+1)})));
+  }
+  if (!$('#outline-list').hidden) renderOutline();
   return at;
 }
 
@@ -2622,6 +2619,7 @@ function pageIds(indexes) {
   return new Set([...indexes].map(i => S.pages[i]?.id).filter(Boolean));
 }
 function remapPageData(map) {
+  bookmarks.reset();
   S.bookmarks = remapBookmarks(S.bookmarks,map);
   pageLabels = pageLabels.filter(item => item.from < S.pages.length);
   for (const store of [diffMarks,diffWhy]) {
@@ -2858,6 +2856,8 @@ function renderCtxMenu(menu, items, x, y) {
     menu.appendChild(b);
   }
   menu.hidden = false;
+  menu.__opener = document.activeElement;
+  menu.__anchor = menu.__opener?.getBoundingClientRect();
   if (!menu.__keys) {
     menu.__keys = true;
     menu.tabIndex = -1;
@@ -2869,12 +2869,17 @@ function renderCtxMenu(menu, items, x, y) {
       else if (e.key === 'Home') { e.preventDefault(); bs[0]?.focus(); }
       else if (e.key === 'End') { e.preventDefault(); bs[bs.length - 1]?.focus(); }
       else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); document.activeElement?.click(); }
-      else if (e.key === 'Escape') { e.preventDefault(); hideThumbMenu(); }
+      else if (e.key === 'Escape') {
+        e.preventDefault();
+        menu.hidden = true;
+        menu.__opener?.focus({preventScroll:true});
+      }
     });
   }
-  menu.querySelector('.ctx-item')?.focus();
-  menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;
-  menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 8)}px`;
+  menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+  menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+  menu.scrollTop = 0;
+  menu.querySelector('.ctx-item')?.focus({preventScroll:true});
 }
 
 async function pageText(idx) {
@@ -3147,15 +3152,7 @@ function showThumbMenu(x, y, idxs) {
   items.push({ group: '导出' });
   items.push({ text: one ? '导出这一页 PDF' : `导出选中 ${idxs.length} 页 PDF`, run: () => doExport(idxs.map((i) => S.pages[i])) });
   if (one) {
-    items.push({ text: '在本页加书签…', run: async () => {
-      const t = await dialog({ title: '添加书签', sub: `指向第 ${idxs[0] + 1} 页`, value: `第 ${idxs[0] + 1} 页` });
-      if (!t) return;
-      S.bookmarks.push({ title: t.trim(), page: idxs[0], depth: 0 });
-      markDirty();
-      await renderOutline();
-      $('#outline-list').hidden = false;
-      toast('书签已添加，导出 PDF 后可在阅读器目录里看到', 'ok');
-    } });
+    items.push({ text:'在本页加书签…', run:() => bookmarks.add(idxs[0]) });
   }
   if (thumbFilter !== 'all' && S.pages.length) {
     const criteria = thumbnailCriteria();
@@ -3456,6 +3453,7 @@ $('#btn-ocr').addEventListener('click', async () => {
 /* ================= 第八批：自动目录 / 提取图片 / 图片水印 ================= */
 $('#btn-autooutline').addEventListener('click', async () => {
   if (!needDoc()) return;
+  const valid = bookmarks.guard();
   try {
     const pages = [];
     for (let i = 0; i < S.pages.length; i++) {
@@ -3471,13 +3469,13 @@ $('#btn-autooutline').addEventListener('click', async () => {
       }
       pages.push({ page: i, items });
     }
+    if (!valid()) return;
     const heads = headingsFromPages(pages);
     if (!heads.length) return toast('没识别到明显的大字号标题', 'err');
-    const ok = await confirmDialog('生成目录书签？', `识别到 ${heads.length} 个标题，会替换当前的自定义书签`);
-    if (!ok) return;
-    S.bookmarks = heads.map((h) => ({ title: h.title, page: h.page, depth: Math.max(0, Math.min(4, (h.level || 1) - 1)) }));
-    renderOutline();
-    markDirty();
+    if (heads.length > 10000) return toast('识别到超过 10000 条书签，原目录未修改。','warn');
+    const ok = await confirmDialog('生成目录书签？', `识别到 ${heads.length} 个标题，会替换当前目录，之后可在目录栏撤销。`);
+    if (!ok || !valid()) return;
+    bookmarks.commit(normalizeTree(heads.map(h => ({title:h.title,page:h.page,depth:(h.level || 1)-1}))),0);
     toast(`已生成 ${heads.length} 条目录`, 'ok');
   } catch (e) { fail(e, '生成目录失败'); }
 });
@@ -7304,7 +7302,18 @@ document.addEventListener('click', (e) => {
   const m = $('#thumb-menu');
   if (m && !m.hidden && !m.contains(e.target)) hideThumbMenu();
 });
-document.addEventListener('scroll', hideThumbMenu, true);
+document.addEventListener('scroll', e => {
+  const menu = $('#thumb-menu');
+  if (!menu || menu.hidden || menu.contains(e.target)) return;
+  // Focusing a control can queue a scroll event that fires after click.
+  // Dismiss only when that scroll actually moved the menu's anchor.
+  const opener = menu.__opener, anchor = menu.__anchor;
+  if (anchor && opener?.isConnected && opener !== document.body && e.target.contains?.(opener)) {
+    const now = opener.getBoundingClientRect();
+    if (now.top === anchor.top && now.left === anchor.left) return;
+  }
+  hideThumbMenu();
+}, true);
 
 $('#audit-out').addEventListener('click', (e) => {
   const row = e.target.closest('.au-jump');
@@ -8316,59 +8325,14 @@ function openCompare(A, B, name) {
   refresh();
 }
 
-/* ---- 书签目录（读取原大纲 + 自定义书签写入） ---- */
-function olItem(text, depth, onClick, onDel, acts) {
-  const el = document.createElement('div');
-  el.className = 'ol-item';
-  el.style.paddingLeft = 8 + depth * 12 + 'px';
-  el.textContent = text;
-  el.title = text;
-  el.addEventListener('click', onClick);
-  if (acts && acts.length) {
-    const bar = document.createElement('span');
-    bar.className = 'ol-acts';
-    for (const a of acts) {
-      const b = document.createElement('button');
-      b.className = 'ol-act';
-      if (a.cls) b.classList.add(a.cls);
-      b.textContent = a.text;
-      b.title = a.title;
-      b.addEventListener('click', (e) => { e.stopPropagation(); a.run(); });
-      bar.appendChild(b);
-    }
-    el.appendChild(bar);
-  }
-  if (onDel) {
-    const x = document.createElement('button');
-    x.className = 'ol-del';
-    x.textContent = '✕';
-    x.title = '删除这个书签';
-    x.addEventListener('click', (e) => {
-      e.stopPropagation();
-      onDel();
-    });
-    el.appendChild(x);
-  }
-  return el;
-}
-
-/** 目录条目右键：跳到该页并关面板 / 在这一页加书签 / 复制标题 */
-async function addBookmarkAt(pi) {
-  const t = await dialog({
-    title: '加书签',
-    sub: `给第 ${pi + 1} 页起个名字（导出后在阅读器左侧目录里显示）`,
-    value: `第 ${pi + 1} 页`,
-    multiline: false,
-  });
-  if (t == null) return;
-  const title = String(t).trim() || `第 ${pi + 1} 页`;
-  const at = S.bookmarks.findIndex((b) => b.page > pi);
-  const bm = { title, page: pi, depth: 0 };
-  if (at < 0) S.bookmarks.push(bm); else S.bookmarks.splice(at, 0, bm);
-  markDirty();
-  await renderOutline();
-  toast(`已加书签「${title}」`, 'ok');
-}
+/* The editable tree already includes the imported PDF outline. */
+const bookmarks = initBookmarks({
+  state:S, go:showPage, revision:() => documentRevision, ready:needDoc,
+  menu:(items,x,y) => renderCtxMenu($('#thumb-menu'),items,x,y),
+  exportList:showBookmarkExports,
+  changed:() => { markDirty(); refreshBadges(); updateAnnoCount(); if (thumbFilter === 'bm') applyThumbFilter(); }
+});
+function renderOutline() { bookmarks.render(); }
 
 /* 取一条批注的左上角坐标：手绘类只有 points，矩形/文字类才有 x/y */
 function annotXY(m) {
@@ -8496,322 +8460,14 @@ function showAnnotMenu(x, y, pi, mi, m) {
   renderCtxMenu(menu, items, x, y);
 }
 
-function showOlMenu(el, ev) {
-  const menu = $('#thumb-menu');
-  if (!menu || !el) return;
-  ev.preventDefault();
-  ev.stopPropagation();
-  const hasPage = el.dataset.page != null && el.dataset.page !== '';
-  const pi = hasPage ? +el.dataset.page : -1;
-  const items = [];
-  items.push({ group: '目录' });
-  items.push({ text: '跳到该页并关闭目录', run: () => el.click() });
-  if (pi >= 0) items.push({ text: `在第 ${pi + 1} 页加书签…`, run: () => addBookmarkAt(pi) });
-  items.push({ sep: true });
-  items.push({
-    text: '复制这一条标题',
-    run: () => {
-      const t = (el.textContent || '').replace(/[⤵⤴✕]/g, '').replace(/\s+/g, ' ').trim();
-      if (!t) return;
-      navigator.clipboard?.writeText(t).then(() => toast(`已复制：${t}`, 'ok'), () => toast('复制失败', 'err'));
-    }
-  });
-  renderCtxMenu(menu, items, ev.clientX, ev.clientY);
-}
-
-/* 把书签拖到目录列表的空白处 = 追加到末尾 */
-(function initOutlineTailDrop() {
+$('#btn-outline').addEventListener('click', () => {
   const box = $('#outline-list');
-  if (!box) return;
-  box.addEventListener('dragover', (e) => {
-    if (!String((e.dataTransfer && e.dataTransfer.types) || '').includes('text/plain')) return;
-    if (e.target.closest && e.target.closest('.ol-item')) return;
-    e.preventDefault();
-    box.classList.add('ol-tail');
-  });
-  box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('ol-tail'); });
-  box.addEventListener('drop', async (e) => {
-    if (e.target.closest && e.target.closest('.ol-item')) return;
-    box.classList.remove('ol-tail');
-    const raw = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || '';
-    if (!raw.startsWith('bm:')) return;
-    e.preventDefault();
-    const from = +raw.slice(3);
-    if (!Number.isFinite(from) || from < 0 || from >= S.bookmarks.length) return;
-    const [moved] = S.bookmarks.splice(from, 1);
-    S.bookmarks.push(moved);
-    markDirty();
-    await renderOutline();
-    toast('书签已移到末尾', 'ok');
-  });
-})();
-
-$('#outline-list')?.addEventListener('contextmenu', (e) => {
-  const el = e.target.closest && e.target.closest('.ol-item');
-  if (!el) return;
-  showOlMenu(el, e);
-});
-
-let olQuery = '';
-let olCurOnly = (() => { try { return localStorage.getItem('pdfs_ol_curonly') === '1'; } catch { return false; } })();   // 目录只列指向当前页的书签（记住上次）
-
-async function renderOutline() {
-  const box = $('#outline-list');
-  box.innerHTML = '';
-  const qWrap = document.createElement('div');
-  qWrap.className = 'ol-qwrap';
-  const qIn = document.createElement('input');
-  qIn.type = 'search';
-  qIn.className = 'ol-q';
-  qIn.placeholder = '搜书签';
-  qIn.value = olQuery;
-  qIn.addEventListener('input', () => {
-    olQuery = qIn.value.trim();
-    renderOutline();
-    const nq = $('#outline-list .ol-q');
-    if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); }
-  });
-  qWrap.appendChild(qIn);
-  const curLbl = document.createElement('label');
-  curLbl.className = 'chk ol-curonly';
-  curLbl.title = '只列出指向当前页的书签';
-  curLbl.innerHTML = `<input type="checkbox"${olCurOnly ? ' checked' : ''} /> 本页`;
-  curLbl.querySelector('input').addEventListener('change', (e) => {
-    olCurOnly = e.target.checked;
-    try { localStorage.setItem('pdfs_ol_curonly', olCurOnly ? '1' : '0'); } catch { /* 忽略 */ }
-    renderOutline();
-  });
-  qWrap.appendChild(curLbl);
-  box.appendChild(qWrap);
-  const spec = S.pages[S.cur];
-  const doc = await getPdf(spec.docId);
-
-  if (S.bookmarks.length) {
-    const h = document.createElement('div');
-    h.className = 'ol-head';
-    h.textContent = '自定义书签（导出后写入目录）';
-    box.appendChild(h);
-    const swap = async (i, d) => {
-      const j = i + d;
-      if (j < 0 || j >= S.bookmarks.length) return;
-      const t = S.bookmarks[i];
-      S.bookmarks[i] = S.bookmarks[j];
-      S.bookmarks[j] = t;
-      markDirty();
-      await renderOutline();
-    };
-    S.bookmarks.forEach((bm, i) => {
-      if (olCurOnly && bm.page !== S.cur) return;
-      const row = olItem(
-          `${bm.title}${bm.title === `第 ${bm.page + 1} 页` ? '' : `　第 ${bm.page + 1} 页`}`,
-          bm.depth || 0,
-          async () => {
-            await showPage(bm.page);
-            box.hidden = true;
-          },
-          null,
-          [
-            {
-              text: '⤵',
-              title: '降一级（成为上一项的子书签）',
-              cls: 'depth',
-              run: async () => {
-                bm.depth = Math.min(4, (bm.depth || 0) + 1);
-                markDirty();
-                await renderOutline();
-              }
-            },
-            {
-              text: '⤴',
-              title: '升一级',
-              cls: 'depth',
-              run: async () => {
-                bm.depth = Math.max(0, (bm.depth || 0) - 1);
-                markDirty();
-                await renderOutline();
-              }
-            },
-            {
-              text: '✎',
-              title: '重命名这个书签',
-              run: async () => {
-                const v = await dialog({ title: '重命名书签', sub: `指向第 ${bm.page + 1} 页`, value: bm.title });
-                if (v === null) return;
-                const t = v.trim();
-                if (!t) { toast('标题不能为空', 'err'); return; }
-                bm.title = t;
-                markDirty();
-                await renderOutline();
-              }
-            },
-            { text: '↑', title: '上移', run: () => swap(i, -1) },
-            { text: '↓', title: '下移', run: () => swap(i, 1) },
-            {
-              text: '✕',
-              title: '删除这个书签',
-              run: async () => {
-                S.bookmarks.splice(i, 1);
-                markDirty();
-                await renderOutline();
-              }
-            }
-          ]
-        );
-      row.dataset.page = bm.page;
-      row.draggable = true;
-      row.title = `${bm.title}（可拖动调整顺序）`;
-      row.addEventListener('dragstart', (e) => {
-        e.dataTransfer.setData('text/plain', `bm:${i}`);
-        e.dataTransfer.effectAllowed = 'move';
-        row.classList.add('ol-dragging');
-      });
-      row.addEventListener('dragend', () => {
-        row.classList.remove('ol-dragging');
-        $$('#outline-list .ol-item').forEach((x) => x.classList.remove('ol-over', 'ol-over-after', 'ol-nest'));
-      });
-      row.addEventListener('dragover', (e) => {
-        if (!String((e.dataTransfer && e.dataTransfer.types) || '').includes('text/plain')) return;
-        e.preventDefault();
-        const r = row.getBoundingClientRect();
-        const nest = e.clientX > r.left + 34;
-        const after = !nest && e.clientY > r.top + r.height / 2;
-        row.classList.toggle('ol-over-after', after);
-        row.classList.toggle('ol-nest', nest);
-        row.classList.add('ol-over');
-      });
-      row.addEventListener('dragleave', () => row.classList.remove('ol-over', 'ol-over-after', 'ol-nest'));
-      row.addEventListener('drop', async (e) => {
-        const raw = e.dataTransfer.getData('text/plain') || '';
-        if (!raw.startsWith('bm:')) return;
-        e.preventDefault();
-        const from = +raw.slice(3);
-        if (!Number.isFinite(from) || from < 0 || from >= S.bookmarks.length) return;
-        const r = row.getBoundingClientRect();
-        const nest = e.clientX > r.left + 34;
-        if (nest) {
-          const [moved0] = S.bookmarks.splice(from, 1);
-          let ti = i;
-          if (from < ti) ti -= 1;
-          const tgt = S.bookmarks[ti];
-          if (!tgt) { S.bookmarks.splice(from, 0, moved0); return; }
-          moved0.depth = Math.min(4, (tgt.depth || 0) + 1);
-          S.bookmarks.splice(ti + 1, 0, moved0);
-          markDirty();
-          await renderOutline();
-          toast(`「${moved0.title}」已收进「${tgt.title}」下面`, 'ok');
-          return;
-        }
-        const after = e.clientY > r.top + r.height / 2;
-        let to = after ? i + 1 : i;
-        if (from < to) to -= 1;   // 先移除源，落点索引会左移一格
-        to = Math.max(0, Math.min(S.bookmarks.length, to));
-        if (to === from) { row.classList.remove('ol-over', 'ol-over-after'); return; }
-        const tgtDepth = (S.bookmarks[Math.min(to, S.bookmarks.length - 1)] || {}).depth || 0;
-        const [moved] = S.bookmarks.splice(from, 1);
-        moved.depth = tgtDepth;
-        S.bookmarks.splice(to, 0, moved);
-        markDirty();
-        await renderOutline();
-        toast(`书签已移到第 ${to + 1} 位`, 'ok');
-      });
-      row.dataset.bm = '1';
-      box.appendChild(row);
-    });
-    if (olCurOnly && !box.querySelector('.ol-item[data-bm="1"]')) {
-      const p = document.createElement('div');
-      p.className = 'ol-empty';
-      p.textContent = `本页（第 ${S.cur + 1} 页）没有书签，全文共 ${S.bookmarks.length} 个书签。`;
-      box.appendChild(p);
-      const bmPages = [...new Set(S.bookmarks.map((b) => b.page))].sort((a, b) => a - b);
-      const mkJump = (text, pick) => {
-        const btn = document.createElement('button');
-        btn.className = 'mini ol-empty-jump';
-        btn.textContent = text;
-        btn.onclick = () => { const t = pick(bmPages); if (t != null) showPage(t); };
-        p.appendChild(btn);
-      };
-      if (bmPages.length) {
-        mkJump('← 上一个', (ps) => [...ps].reverse().find((x) => x < S.cur) ?? ps[ps.length - 1]);
-        mkJump('下一个 →', (ps) => ps.find((x) => x > S.cur) ?? ps[0]);
-      }
-    }
-  }
-
-  let outline = null;
-  try {
-    outline = await doc.getOutline();
-  } catch (e) {
-    console.error(e);
-  }
-  const flat = [];
-  const walk = (items, depth) => {
-    for (const it of items) {
-      flat.push({ title: it.title, dest: it.dest, depth });
-      if (it.items && it.items.length) walk(it.items, depth + 1);
-    }
-  };
-  if (outline && outline.length) walk(outline, 0);
-
-  if (flat.length) {
-    const h = document.createElement('div');
-    h.className = 'ol-head';
-    h.textContent = '原文档目录';
-    box.appendChild(h);
-    flat.forEach((it) => {
-      box.appendChild(
-        olItem(it.title, it.depth, async () => {
-          try {
-            const dest = typeof it.dest === 'string' ? await doc.getDestination(it.dest) : it.dest;
-            const ref = dest && dest[0];
-            const idx = await doc.getPageIndex(ref);
-            const target = S.pages.findIndex((p) => p.docId === spec.docId && p.index === idx);
-            if (target >= 0) {
-              await showPage(target);
-              box.hidden = true;
-            }
-          } catch (e) { fail(e, '跳转失败'); }
-        })
-      );
-    });
-  }
-
-  if (!S.bookmarks.length && !flat.length) {
-    const p = document.createElement('div');
-    p.className = 'ol-empty';
-    p.textContent = '还没有书签。点上方「＋书签」把当前页加进目录，导出后阅读器左侧就能看到。';
-    box.appendChild(p);
-  }
-  if (olQuery) {
-    const q = olQuery.toLowerCase();
-    let shown = 0;
-    $$('#outline-list .ol-item').forEach((el) => {
-      const hit = el.textContent.toLowerCase().includes(q);
-      el.hidden = !hit;
-      if (hit) shown++;
-    });
-    if (!shown) {
-      const p = document.createElement('div');
-      p.className = 'ol-empty';
-      p.textContent = `没有匹配「${olQuery}」的书签。`;
-      box.appendChild(p);
-    }
-  }
-  refreshBadges();
-  markActiveOutline();
-}
-
-$('#btn-outline').addEventListener('click', async () => {
-  const box = $('#outline-list');
-  if (!box.hidden) {
-    box.hidden = true;
-    return;
-  }
+  if (!box.hidden) { box.hidden = true; return; }
   if (!needDoc()) return;
-  await renderOutline();
+  renderOutline();
   box.hidden = false;
 });
 
-/* 粘贴一段目录文本，自动按缩进/编号分层、按行尾页码定位 */
 function exportBmHtml() {
   if (!needDoc()) return;
   if (!S.bookmarks.length) { toast('还没有书签', 'err'); return; }
@@ -8832,7 +8488,7 @@ function exportBmMd() {
   const lines = ['# 目录 · ' + (currentName() || '文档'), ''];
   for (const b of S.bookmarks) {
     const pad = '  '.repeat(Math.max(0, Math.min(4, b.depth || 0)));
-    lines.push(`${pad}- 第 ${b.page + 1} 页　${b.title}`);
+    lines.push(`${pad}- 第 ${b.page + 1} 页　${b.title.replace(/[\r\n]+/g,' ')}`);
   }
   const md = lines.join(String.fromCharCode(10)) + String.fromCharCode(10);
   download(new Blob([md], { type: 'text/markdown;charset=utf-8' }), baseName(currentName(), '-目录.md'));
@@ -8843,78 +8499,34 @@ function exportBmMd() {
 function exportBmCsv() {
   if (!needDoc()) return;
   if (!S.bookmarks.length) { toast('还没有书签', 'err'); return; }
-  const q = (t) => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"';
   const rows = ['序号,层级,标题,页码'];
   S.bookmarks.forEach((b, i) => {
-    rows.push([i + 1, (b.depth || 0) + 1, q(b.title), b.page + 1].join(','));
+    const title = /^'+\s*[=+@-]/.test(b.title) ? "'" + b.title : b.title;
+    rows.push([i + 1, (b.depth || 0) + 1, safeCsvCell(title), b.page + 1].join(','));
   });
   const csv = String.fromCharCode(65279) + rows.join(String.fromCharCode(13, 10));
   download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), baseName(currentName(), '-目录.csv'));
   toast(`已导出目录 CSV（${S.bookmarks.length} 条）`, 'ok');
 }
 
-$('#btn-bm-export')?.addEventListener('click', (e) => {
+function showBookmarkExports(button) {
   if (!needDoc()) return;
   if (!S.bookmarks.length) { toast('还没有书签', 'err'); return; }
   const menu = $('#thumb-menu');
   if (!menu) return;
-  const r = e.currentTarget.getBoundingClientRect();
+  const r = button.getBoundingClientRect();
   renderCtxMenu(menu, [
     { text: '导出 Markdown（.md）', run: exportBmMd },
     { text: '导出 HTML（可打印）', run: exportBmHtml },
     { text: '导出 CSV（Excel 可开）', run: exportBmCsv },
   ], r.left, r.bottom + 4);
+}
+$('#btn-bm-export')?.addEventListener('click', e => {
+  e.stopPropagation();
+  showBookmarkExports(e.currentTarget);
 });
-
-$('#btn-bm-paste').addEventListener('click', async () => {
-  if (!needDoc()) return;
-  const txt = await dialog({
-    title: '粘贴目录',
-    sub: '一行一条：标题 + 页码（支持「… 12」「…p12」「…第12页」）。行首缩进两格或「1.2」这类编号会自动变成层级',
-    value: ''
-  });
-  if (txt === null) return;
-  const rows = [];
-  let skipped = 0;
-  for (const raw of String(txt).split(/\r?\n/)) {
-    if (!raw.trim()) continue;
-    const indent = raw.match(/^[\s\u3000]*/)[0].replace(/\t/g, '  ').length;
-    const line = raw.trim().replace(/[.·…]{2,}\s*/g, ' ');
-    const m =
-      line.match(/^(.*?)\s*第\s*(\d+)\s*页$/) ||
-      line.match(/^(.*?)[\s.·…]*[pP]\.?\s*(\d+)$/) ||
-      line.match(/^(.*?)[\s.·…]+(\d+)$/) ||
-      line.match(/^(.*\D)\s*(\d+)$/);
-    if (!m) { skipped++; continue; }
-    const title = m[1].trim().replace(/[\s.·…]+$/, '');
-    if (!title) { skipped++; continue; }
-    const numDepth = (title.match(/^\d+(\.\d+)+/) || [''])[0].split('.').length - 1;
-    const depth = Math.min(4, Math.max(Math.floor(indent / 2), numDepth));
-    const page = Math.min(S.pages.length - 1, Math.max(0, +m[2] - 1));
-    rows.push({ title, page, depth });
-  }
-  if (!rows.length) return toast('没解析出目录行，检查一下是不是「标题 + 页码」的格式', 'err');
-  S.bookmarks.push(...rows);
-  await renderOutline();
-  markDirty();
-  toast(`已导入 ${rows.length} 条书签${skipped ? `（${skipped} 行没认出页码，已跳过）` : ''}`, 'ok');
-});
-
-$('#btn-bm-add').addEventListener('click', async () => {
-  if (!needDoc()) return;
-  const title = await dialog({
-    title: '添加书签',
-    sub: `指向第 ${S.cur + 1} 页`,
-    value: `第 ${S.cur + 1} 页`
-  });
-  if (!title?.trim()) return;
-  S.bookmarks.push({ title: title.trim(), page: S.cur, depth: 0 });
-  markDirty();
-  refreshBadges();
-  await renderOutline();
-  $('#outline-list').hidden = false;
-  toast('书签已添加，导出 PDF 后可在阅读器目录里看到', 'ok');
-});
+$('#btn-bm-paste').addEventListener('click', bookmarks.importList);
+$('#btn-bm-add').addEventListener('click', () => bookmarks.add(S.cur));
 
 /* 跳到上一个 / 下一个书签：按页码排序后取相邻，跨层级也认 */
 function jumpBookmark(dir) {

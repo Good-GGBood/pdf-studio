@@ -20,7 +20,13 @@ export async function initSiteIntegration({ openFiles, hasDocument, exportPdf, s
   const updateMobilePages = () => mobilePages.setAttribute('aria-expanded', String(document.body.classList.contains('mobile-sidebar-open')));
   new MutationObserver(updateMobilePages).observe(document.body, {attributes:true,attributeFilter:['class']});
   document.addEventListener('click', event => {
-    if (!event.target.closest('aside.panel.left, #btn-mobile-side, .workspace-menu')) document.body.classList.remove('mobile-sidebar-open');
+    if (!document.body.classList.contains('mobile-sidebar-open')) return;
+    // Filtering, folding or undo can replace the clicked element before this
+    // event bubbles. Use the original path, including the sidebar's dialogs.
+    const inside = event.composedPath().some(node => node.matches?.(
+      'aside.panel.left, #btn-mobile-side, .workspace-menu, #thumb-menu, .bm-import, #dialog'
+    ));
+    if (!inside) document.body.classList.remove('mobile-sidebar-open');
   });
   const menu = document.querySelector('.workspace-menu');
   document.addEventListener('click', event => { if (!menu.contains(event.target)) menu.open = false; });

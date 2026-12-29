@@ -480,13 +480,6 @@ body.night .thumb canvas{filter:invert(1) hue-rotate(180deg)}
 .cmp-col canvas{max-width:100%;max-height:100%;object-fit:contain;background:#fff;box-shadow:var(--shadow)}
 .cmp-cap{font-size:12px;color:var(--text2)}
 
-/* 书签目录：分组标题 / 删除 / 空态 */
-.ol-head{padding:6px 8px 3px;font-size:11px;color:var(--text3,#8a94a6);letter-spacing:.3px}
-.ol-item{display:flex;align-items:center;gap:6px}
-.ol-item>span,.ol-item{min-width:0}
-.ol-del{margin-left:auto;border:0;background:transparent;color:var(--text3,#8a94a6);cursor:pointer;font-size:11px;line-height:1;padding:2px 4px;border-radius:3px}
-.ol-del:hover{background:#ffe8e8;color:#d92b2b}
-.ol-empty{padding:10px;font-size:12px;color:var(--text3,#8a94a6);line-height:1.6}
 
 /* 签名库 */
 .sign-list{display:flex;flex-wrap:wrap;gap:6px;max-width:230px;max-height:104px;overflow:auto;padding:2px 0}
@@ -619,22 +612,12 @@ body.focus-mode aside.panel.left{display:none}
 body.focus-mode main{grid-template-columns:minmax(0,1fr)}
 body.focus-mode #viewport{padding-top:10px}
 
-/* 书签行动作按钮 */
-.ol-acts{margin-left:auto;display:flex;gap:1px;flex:none}
-.ol-act{border:0;background:transparent;color:var(--text3,#8a94a6);cursor:pointer;font-size:11px;line-height:1;padding:2px 3px;border-radius:3px}
-.ol-act:hover{background:#eef4ff;color:var(--blue)}
 
 /* 自定义页面尺寸 */
 .mm-row{gap:4px;height:22px}
 .mm-row .rb-inp.num{width:44px;height:20px;font-size:11px;padding:0 4px}
 .mm-row .mini{height:20px;font-size:11px;padding:0 6px}
-/* 书签层级按钮：平时不占位，鼠标移上去才显示 */
-.ol-item .ol-act.depth{display:none}
-.ol-item:hover .ol-act.depth{display:block}
 .ol-item.ol-dragging{opacity:.5}
-.ol-item.ol-over{box-shadow:inset 0 2px 0 var(--blue,#1a6dff)}
-.ol-item.ol-over-after{box-shadow:inset 0 -2px 0 var(--blue,#1a6dff)}
-#outline-list.ol-tail{border:1px dashed var(--blue,#1a6dff);border-radius:6px;background:rgba(26,109,255,.04)}
 
 /* 缩略图角标 */
 .thumb .tbadges{position:absolute;top:4px;right:4px;display:flex;align-items:center;gap:3px;pointer-events:none}
@@ -652,8 +635,6 @@ body.focus-mode #viewport{padding-top:10px}
 .ai-mark{background:#fde68a;color:inherit;border-radius:2px;padding:0 1px}
 .thumb-fhint{cursor:pointer;margin:0 0 4px;font-size:11px;color:var(--blue,#1a6dff)}
 .thumb-fhint:hover{text-decoration:underline}
-/* 书签面板当前页高亮 */
-.ol-item.cur{background:#eef4ff;color:var(--blue,#1a6dff);border-radius:4px}
 /* 对开阅读 */
 .sp-mask{position:fixed;inset:0;z-index:320;background:#2b2f36;display:flex;flex-direction:column}
 .sp-mask[hidden]{display:none}
@@ -701,8 +682,6 @@ body.focus-mode #viewport{padding-top:10px}
 .trim-margin .rb-inp.num { width: 42px; height: 22px; font-size: 11px; padding: 0 4px; }
 .af-sort{height:22px;font-size:11px;padding:0 2px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--text2)}
 .ai-dot{width:7px;height:7px;border-radius:50%;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.08)}
-.ol-qwrap{padding:2px 6px 4px;display:flex;align-items:center;gap:6px}
-.ol-qwrap .ol-q{flex:1 1 auto;min-width:0}
 .ol-curonly{flex:none;font-size:10px;white-space:nowrap}
 .ol-q{width:100%;height:22px;font-size:11px;padding:0 6px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--text1)}
 
@@ -861,7 +840,6 @@ body.resizing #pdf-canvas{will-change:auto}
 .thumb.hidden { display: none; }
 #thumb-filter { max-width: 84px; }
 
-.ol-empty-jump{margin-left:6px;font-size:10px;padding:1px 6px}
 .thumb.tb-nav{outline:2px solid var(--blue,#1a6dff);outline-offset:1px}
 
 .sb-sel{margin-left:6px;padding:1px 6px;border-radius:8px;background:#eef4ff;color:#1a6dff;font-size:11px;white-space:nowrap}
@@ -869,7 +847,6 @@ body.resizing #pdf-canvas{will-change:auto}
 .sb-sel[hidden]{display:none}
 #sel-count:not([hidden]){cursor:pointer}
 #sel-count:not([hidden]):hover{background:#dfeaff}
-.ol-item.ol-nest{outline:2px dashed #1a6dff;outline-offset:-2px}
 
 .af-seg{display:inline-flex;border:1px solid var(--line-d);border-radius:6px;overflow:hidden;flex:none}
 .af-segb{border:0;background:#fff;color:var(--text);font-size:10px;padding:0 7px;height:22px;cursor:pointer;white-space:nowrap;border-right:1px solid var(--line-d)}
@@ -1090,6 +1067,13 @@ body.theme-dark #ribbon::-webkit-scrollbar-thumb{background:#39414e}
 body.theme-dark .low-warn{background:#3a2c14!important;border-bottom-color:#6b4d1d;color:#f0c680}
 body.theme-dark .est-pop .ep-rescan{background:#3a2c14;border-color:#6b4d1d;color:#f0c680}
 body.theme-dark .ctx-menu{border-color:#39414e}
+body.theme-dark .ctx-menu .ctx-item,body.theme-dark #btn-mobile-side{color:var(--text)}
+body.theme-dark .ctx-item:is(:hover,:focus){background:var(--blue-l);color:var(--blue-d)}
+body.theme-dark .ctx-menu .ctx-item.danger{color:#ffaaa6}
+body.theme-dark .ctx-item.danger:is(:hover,:focus){background:#502a34}
+body.theme-dark .ctx-menu .ctx-group{color:var(--text2)}
+body.theme-dark .ctx-menu .ctx-sep{border-color:var(--line-d)}
+@media(max-width:700px){#thumb-menu .ctx-item{min-height:36px;font-size:13px}}
 body.theme-dark .dialog-box,
 body.theme-dark .help-box,
 body.theme-dark .sig-box{box-shadow:0 18px 48px rgba(0,0,0,.6)}

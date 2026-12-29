@@ -38,8 +38,11 @@ test('中英文页码分隔、范围和倒写；越界时整次选择报错', ()
 test('非连续删除、排序后保留书签层级，内链跟随目标，删除目标不跳到别页', () => {
   const pages=doc(), map=pageMapping(pages,[pages[4],pages[0],pages[3]]);
   const bookmarks = [{title:'A',page:0,depth:0},{title:'B',page:1},{title:'E',page:4,depth:1}];
-  assert.deepEqual(remapBookmarks(bookmarks,map),[{title:'A',page:1,depth:0},{title:'E',page:0,depth:1}]);
+  assert.deepEqual(remapBookmarks(bookmarks,map),[{title:'A',page:1,depth:0},{title:'E',page:0,depth:0}]);
   assert.equal(bookmarks[0].page,0);
+  assert.deepEqual(remapBookmarks(bookmarks,new Map([[0,0],[1,1],[4,4]])),bookmarks);
+  const nested = [...bookmarks,{title:'F',page:3,depth:2}];
+  assert.deepEqual(remapBookmarks(nested,map).map(b=>b.depth),[0,0,1]);
   const model=[{type:'link',page:1},{type:'link',page:3},{type:'link',url:'https://example.com'},{type:'text',text:'x'}];
   assert.deepEqual(remapLinks(model,map),[{type:'link',page:2},model[2],model[3]]);
   assert.equal(model[0].page,1);

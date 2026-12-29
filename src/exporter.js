@@ -696,7 +696,9 @@ function writeOutline(doc, items) {
       if (ch.length) {
         d.set(PDFName.of('First'), refs[ch[0]]);
         d.set(PDFName.of('Last'), refs[ch[ch.length - 1]]);
-        d.set(PDFName.of('Count'), ctx.obj(ch.length));
+        let last = idx + 1;
+        while (last < list.length && depths[last] > depths[idx]) last++;
+        d.set(PDFName.of('Count'), ctx.obj(last-idx-1));
         linkSiblings(ch, refs[idx]);
       }
     });

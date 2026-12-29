@@ -61,7 +61,21 @@ export function pageMapping(before, after) {
 }
 
 export function remapBookmarks(bookmarks, map) {
-  return bookmarks.filter(b => map.has(b.page)).map(b => ({...b, page:map.get(b.page)}));
+  // Keep surviving descendants under the nearest surviving ancestor,
+  // not under an unrelated sibling when their parent was removed.
+  const stack = [], kept = [];
+  for (const b of bookmarks) {
+    const depth = Math.max(0,Math.min(stack.length,Math.trunc(b.depth) || 0));
+    stack.length = depth;
+    const retained = map.has(b.page);
+    if (retained) {
+      const row = {...b,page:map.get(b.page)};
+      if (b.depth != null) row.depth = stack.filter(Boolean).length;
+      kept.push(row);
+    }
+    stack.push(retained);
+  }
+  return kept;
 }
 
 export function remapLinks(model, map) {

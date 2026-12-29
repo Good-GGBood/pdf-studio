@@ -55,7 +55,10 @@ def run(p, selector):
 
 
 def save(p, selector, name):
-    with p.expect_download() as dl:
+    # A download may start before post-export statistics have finished.
+    # DOM click() does not wait for the next action to become enabled.
+    expect(p.locator(selector)).to_be_enabled(timeout=30000)
+    with p.expect_download(timeout=45000) as dl:
         run(p, selector)
     dest = OUT / name
     dl.value.save_as(dest)
@@ -337,10 +340,148 @@ def scan_and_ocr(p):
     assert "128" in pages[0]["text"] and not pages[1]["text"]
 
 
+def bookmarks(p):
+    load(p)
+    g = p.locator
+    g("#btn-outline").click()
+    tools = g(".bm-tools")
+    open_import = tools.get_by_text("导入", exact=True)
+    open_import.click()
+    g("#bm-text").fill("绪论 1\n错误 99")
+    expect(g("#bm-status")).to_contain_text("第 2 行")
+    expect(g("#bm-status")).to_contain_text("超出")
+    expect(g("#bm-apply")).to_be_disabled()
+    g("#bm-text").fill("第一章 2\n  1.1 基本操作 3\n  1.2 常见问题 3\n第二章 4")
+    expect(g("#bm-apply")).to_be_disabled()
+    g("#bm-offset").fill("-1")
+    expect(g(".bm-preview b")).to_have_text(["1", "2", "2", "3"])
+    g("#bm-apply").click()
+    titles = ["第一章", "1.1 基本操作", "1.2 常见问题", "第二章"]
+    expect(g(".bm-title")).to_have_text(titles)
+    g(".ol-item").last.drag_to(g(".ol-item").first)
+    assert g(".ol-item").last.evaluate("el => el.style.getPropertyValue('--level')") == "1"
+    g(".bm-undo").click()
+    assert g(".ol-item").last.evaluate("el => el.style.getPropertyValue('--level')") == "0"
+    g(".bm-fold").click()
+    expect(g(".bm-title")).to_have_text(["第一章", "第二章"])
+    g(".ol-q").fill("基本")
+    expect(g(".bm-title")).to_have_text(["1.1 基本操作"])
+    g(".ol-q").press("Enter")
+    expect(g("#page-input")).to_have_value("2")
+    g(".ol-q").press("Escape")
+    expect(g(".bm-title")).to_have_text(["第一章", "第二章"])
+    g(".ol-curonly input").check()
+    expect(g(".bm-title")).to_have_text(titles[1:3])
+    g(".ol-curonly input").uncheck()
+    g(".bm-fold").click()
+    expect(g(".bm-title")).to_have_text(titles)
+    g(".bm-fold").click()
+    g(".bm-jump").first.press("Delete")
+    expect(g(".bm-title")).to_have_text(titles[1:])
+    p.keyboard.press("Control+z")
+    expect(g(".bm-title")).to_have_text(titles)
+
+    def action(index, name):
+        g(".bm-more").nth(index).click()
+        g("#thumb-menu").get_by_text(name, exact=True).click()
+
+    action(0, "下移")
+    expect(g(".bm-title")).to_have_text([titles[3]] + titles[:3])
+    p.keyboard.press("Control+z")
+    expect(g(".bm-title")).to_have_text(titles)
+    g(".bm-redo").click()
+    g(".bm-undo").click()
+    g(".bm-jump").first.press("ArrowDown")
+    expect(g(".bm-jump").nth(1)).to_be_focused()
+    p.keyboard.press("F2")
+    g("#dialog-input").fill("长标题" * 25)
+    g("#dialog-ok").click()
+    expect(g(".bm-title").nth(1)).to_have_text("长标题" * 25)
+    assert g("#outline-list").evaluate("el => el.scrollWidth <= el.clientWidth")
+    action(1, "修改目标页")
+    g("#dialog-input").fill("3")
+    g("#dialog-ok").click()
+    expect(g(".bm-page")).to_have_text(["1", "3", "2", "3"])
+    g(".bm-undo").click()
+    g(".bm-undo").click()
+    expect(g(".bm-title")).to_have_text(titles)
+
+    for fmt, ext in (("CSV", "csv"), ("Markdown", "md")):
+        tools.get_by_text("导出", exact=True).click()
+        with p.expect_download() as dl:
+            g("#thumb-menu").get_by_text("导出 " + fmt).click()
+        file = OUT / ("bookmarks." + ext)
+        dl.value.save_as(file)
+        action(0, "删除书签")
+        expect(g(".bm-title")).to_have_text(titles[1:])
+        open_import.click()
+        g(".bm-import input[type=file]").set_input_files(file)
+        expect(g("#bm-status")).to_contain_text("共 7 条书签")
+        g("#bm-mode").select_option("replace")
+        expect(g("#bm-status")).to_contain_text("替换原有 3 条")
+        g("#bm-apply").click()
+        expect(g(".bm-title")).to_have_text(titles)
+        expect(g(".bm-fold")).to_have_count(1)
+
+    # Omit the parent page and check the two orphans in an actual export.
+    set_option(p, "#opt-precheck", False)
+    set_option(p, "#output-range", "2")
+    subset = save(p, "#output-save", "bookmark-subset.pdf")
+    file = save(p, "#btn-quick-export", "bookmark-roundtrip.pdf")
+    g("#desk-back").click()
+    expect(g("#desk")).to_be_visible()
+    load(p, subset)
+    g("#btn-outline").click()
+    expect(g(".bm-title")).to_have_text(titles[1:3])
+    expect(g(".bm-page")).to_have_text(["1", "1"])
+    expect(g(".bm-fold")).to_have_count(0)
+    g("#desk-back").click()
+    expect(g("#desk")).to_be_visible()
+    load(p, file)
+    g("#btn-outline").click()
+    expect(g(".bm-title")).to_have_text(titles)
+    expect(g(".bm-page")).to_have_text(["1", "2", "2", "3"])
+    expect(g(".bm-undo")).to_be_disabled()
+    run(p, "#btn-theme")
+    p.set_viewport_size({"width":320, "height":720})
+    g("#btn-mobile-side").click()
+    expect(g("#outline-list")).to_be_visible()
+    g(".bm-fold").click()
+    expect(g("#btn-mobile-side")).to_have_attribute("aria-expanded", "true")
+    expect(g(".bm-title")).to_have_text(["第一章", "第二章"])
+    g(".bm-more").first.click()
+    menu = g("#thumb-menu")
+    expect(menu).to_be_visible()
+    assert menu.locator(".ctx-item").nth(1).evaluate('''el => {
+        const color = getComputedStyle(el).color;
+        return color === getComputedStyle(el.parentElement).color;
+    }''')
+    p.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+    expect(g(".bm-more").first).to_be_focused()
+    g(".bm-fold").click()
+    open_import.click()
+    g("#bm-text").fill("附录 3")
+    expect(g("#bm-apply")).to_be_enabled()
+    assert g(".bm-import").evaluate("el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= 320")
+    g("#bm-text").press("Escape")
+    expect(g(".bm-import")).to_have_count(0)
+    expect(g("#outline-list")).to_be_visible()
+    expect(g(".bm-title")).to_have_text(titles)
+    p.set_viewport_size({"width":600, "height":340})
+    g(".bm-more").first.click()
+    expect(menu).to_be_visible()
+    p.keyboard.press("End")
+    p.wait_for_function("document.getElementById('thumb-menu').scrollTop > 0")
+    expect(menu.locator(".ctx-item").last).to_be_focused()
+    p.keyboard.press("Escape")
+    expect(g(".bm-more").first).to_be_focused()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL") or None)
-        for case in (review, review_pagination, ranges, summary, raster, scan_and_ocr):
+        for case in (review, review_pagination, ranges, summary, raster, scan_and_ocr, bookmarks):
             errors = []
             p = browser.new_page(viewport={"width":1380, "height":860}, reduced_motion="reduce")
             p.set_default_timeout(16000)
