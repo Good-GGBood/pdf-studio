@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 270" fill="none">
+ <defs>
+  <linearGradient id="back" x1="0" y1="0" x2=".85" y2="1"><stop stop-color="#98bbff"/><stop offset="1" stop-color="#3664ec"/></linearGradient>
+  <linearGradient id="page" x1=".2" y1="0" x2=".4" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#f3f8ff"/></linearGradient>
+  <linearGradient id="fold" x1="1" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#a9c7ff"/></linearGradient>
+  <linearGradient id="pen" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#779fff"/><stop offset=".34" stop-color="#3167fc"/><stop offset="1" stop-color="#1432a8"/></linearGradient>
+  <linearGradient id="tag"><stop stop-color="#ff675c"/><stop offset="1" stop-color="#f33e46"/></linearGradient>
+  <filter id="s" x="-60%" y="-40%" width="220%" height="210%"><feDropShadow dx="1" dy="12" stdDeviation="12" flood-color="#143ba9" flood-opacity=".2"/></filter>
+  <filter id="tiny" x="-60%" y="-40%" width="220%" height="210%"><feDropShadow dx="0" dy="5" stdDeviation="4" flood-color="#0f3387" flood-opacity=".22"/></filter>
+  <path id="star" d="M0-11Q1-1 10 0 1 1 0 11-1 1-10 0-1-1 0-11"/>
+ </defs>
+ <g stroke="#87aafa" stroke-width="1.4" stroke-linecap="round">
+  <path stroke-dasharray="4 6" d="M18 173C42 98 107 240 60 214S177-8 370 64C459 97 336 240 247 228"/>
+  <circle cx="120" cy="39" r="4"/><circle cx="365" cy="202" r="4"/>
+ </g>
+ <use href="#star" x="78" y="90" fill="#5f91fa"/><use href="#star" x="343" y="44" fill="#5a86fb"/>
+ <use href="#star" transform="translate(397 145) scale(.7)" fill="#f2a349"/>
+ <g filter="url(#s)">
+  <rect x="167" y="52" width="138" height="181" rx="12" fill="url(#back)" transform="rotate(14 236 143)"/>
+  <rect x="146" y="44" width="138" height="181" rx="12" fill="#cfe0ff" stroke="#a4c5ff" transform="rotate(3 215 134)"/>
+ </g>
+ <g transform="rotate(-10 198 127)">
+  <path d="M140 34h89l36 36v141q0 10-10 10H140q-11 0-11-11V45q0-11 11-11" fill="url(#page)" stroke="#ccdfff" filter="url(#s)"/>
+  <path d="M229 34v26q0 10 10 10h26Z" fill="url(#fold)" filter="url(#tiny)"/>
+  <path d="M149 129h94m-94 13h80m-80 13h54" stroke="#d4e1fc" stroke-width="6" stroke-linecap="round"/>
+  <g filter="url(#tiny)">
+   <rect x="111" y="66" width="92" height="46" rx="9" fill="url(#tag)"/>
+   <path d="M126 100V78h9a7 7 0 0 1 0 14h-9m24 8V78h5a11 11 0 0 1 0 22h-5Zm25 0V78h14m-14 11h11" stroke="white" stroke-width="4.8" stroke-linejoin="round"/>
+  </g>
+  <path d="M150 191c19-4 52-34 36-24-13 9-24 45 2 18s-6 22 14 2 0 9 17-1l12-4" stroke="#4072ef" stroke-width="2.5" stroke-linecap="round"/>
+ </g>
+ <g transform="translate(329 66) rotate(38)" filter="url(#tiny)">
+  <path fill="url(#pen)" d="M-12 9a12 9 0 0 1 24 0v130h-24Z"/>
+  <path stroke="#b1cdff" stroke-width="2" d="M-12 25h24M-12 130h24"/>
+  <path d="M-12 139 0 170l12-31" fill="#ffc780"/><path d="m-4 159 4 11 4-11" fill="#172863"/>
+  <path stroke="white" opacity=".6" stroke-linecap="round" stroke-width="2" d="M-7 34v76"/>
+ </g>
+</svg>

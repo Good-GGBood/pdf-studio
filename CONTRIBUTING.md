@@ -8,3 +8,15 @@
 6. 更新依赖时同步锁文件、许可证和本地资源；不要临时引用在线字体、脚本或第三方文件处理服务。
 
 提交问题时附版本、浏览器、复现步骤、预期与实际结果。涉及隐私或安全问题时不要公开个人材料，请使用仓库可用的私密报告渠道。
+
+## 可选的浏览器回归
+
+在独立虚拟环境中安装 Python Playwright。先运行 `npm run build:site` 和 `npm run serve`，另开终端进入仓库根目录：
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python tools/ui-smoke.py
+```
+
+本机已有 Edge 时也可跳过第二条下载命令，在 PowerShell 中设置 `$env:BROWSER_CHANNEL='msedge'`。脚本使用独立无头浏览器上下文与仓库内合成样本；不读取个人浏览器配置或上传文档。临时文件保存在被忽略的 `.test-artifacts/`。浏览器测试独立于 npm test，需手动运行。

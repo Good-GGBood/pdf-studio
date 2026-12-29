@@ -43,7 +43,10 @@ export function AppBar({
         {menus && (compact ? <MenuButton menus={menus} /> : <MenuBar menus={menus} />)}
       </div>
       <div className="app-bar-center">{center}</div>
-      <div className="app-bar-end"><a className="website-home" href="/tools/pdf-studio/" title="返回 PDF 工作台">PDF Studio</a>{children}</div>
+      <div className="app-bar-end">
+        {!menus && <a className="website-home" href="/tools/pdf-studio/" title="返回 PDF 工作台">PDF Studio</a>}
+        {children}
+      </div>
     </header>
   );
 }

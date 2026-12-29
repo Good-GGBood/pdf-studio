@@ -3,17 +3,65 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="/studio.svg" />
   <title>PDF Studio · PDF 工作台</title>
   <meta name="description" content="本机处理 PDF：标注、合并拆分、页面整理、OCR、表单、水印、转换与导出，可与原文编辑器继续编辑。" />
 </head>
 <body>
+<section id="desk" aria-label="PDF Studio 工作台">
+  <header class="desk-head">
+    <div class="desk-brand"><img src="/studio.svg" width="36" height="36" alt="">PDF Studio</div>
+    <span class="desk-privacy"><svg viewBox="0 0 24 24"><path d="M12 2 3.8 5v6c0 5 3.4 8.8 8.2 11 4.8-2.2 8.2-6 8.2-11V5zM8.6 12l2.2 2.2 4.8-5"/></svg>文件仅在本机处理</span>
+    <nav aria-label="工作台设置">
+      <button data-welcome="btn-theme" aria-label="切换明暗主题" title="切换明暗主题"><svg viewBox="0 0 24 24"><path d="M21 13.2A9 9 0 0 1 10.8 3 9.2 9.2 0 1 0 21 13.2Z"/></svg></button>
+      <button data-welcome="btn-help" aria-label="帮助与快捷键" title="帮助与快捷键"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.2 2.7c-1 .5-1.2.9-1.2 2m0 3v.15"/></svg></button>
+      <a href="https://github.com/Good-GGBood/pdf-studio" target="_blank" rel="noopener" aria-label="GitHub 项目源码" title="GitHub 项目源码"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg></a>
+    </nav>
+  </header>
+  <div class="desk-body">
+    <div id="desk-resume" hidden><button type="button">继续编辑 <strong></strong> →</button></div>
+    <section class="desk-drop">
+      <div>
+        <h1>打开 PDF，<wbr>开始编辑</h1>
+        <p>将 PDF 或图片拖到这里，多份 PDF 可合并打开。</p>
+        <div class="desk-actions">
+          <button class="desk-primary" data-welcome="btn-open"><svg viewBox="0 0 24 24"><path d="M3 18V5a1 1 0 0 1 1-1h5l2.5 3H19a1 1 0 0 1 1 1v2M3 19l3.5-9H22l-3.2 9H3Z"/></svg>打开 PDF</button>
+          <button data-welcome="btn-new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新建空白页</button>
+        </div>
+      </div>
+      <img class="desk-art" src="/paper-stack.svg" alt="">
+    </section>
+    <section class="desk-quick" aria-labelledby="quick-title">
+      <h2 id="quick-title">常用工具</h2>
+      <div class="desk-tools">
+        <button data-start="merge"><svg viewBox="0 0 32 32"><path d="M10 9V5a2 2 0 0 1 2-2h10l6 6v13a2 2 0 0 1-2 2h-3M22 3v6h6"/><rect x="4" y="10" width="17" height="19" rx="2.5"/><path d="M8.5 19.5h8m-4-4v8"/></svg>合并 PDF</button>
+        <button data-start="btn-split"><svg viewBox="0 0 32 32"><path d="M14 5H5a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h6M19 5h8a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2h-9M16 3v4m0 5v3m0 5v3m0 4v2M10 13l-3 3 3 3m12-6 3 3-3 3"/></svg>拆分 PDF</button>
+        <button data-welcome="btn-img2pdf"><svg viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="22" rx="3"/><circle cx="11" cy="12" r="2.5"/><path d="m5 26 7-7 4 4 7-9 6 7"/></svg>图片转 PDF</button>
+        <button data-start="btn-docx"><svg viewBox="0 0 32 32"><path d="M6 12V5a2 2 0 0 1 2-2h12l6 6v18a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-2M20 3v7h6M3 14l3 9 3-8 3 8 3-9m4 2h4m-4 4h4"/></svg>PDF 转 Word</button>
+        <button data-start="btn-ocr"><svg viewBox="0 0 32 32"><path d="M4 11V5h7m10 0h7v6m0 10v6h-7m-10 0H4v-6m6-8v-2h12v2m-6-2v11m-3 0h6"/></svg>文字识别</button>
+        <button data-start="btn-compress"><svg viewBox="0 0 32 32"><path d="m4 4 9 9m0-7v7H6m22-9-9 9m0-7v7h7M4 28l9-9m0 7v-7H6m22 9-9-9m0 7v-7h7"/></svg>压缩 PDF</button>
+      </div>
+    </section>
+    <section class="desk-files" aria-labelledby="recent-title">
+      <h2 id="recent-title">最近文件</h2>
+      <div class="desk-table">
+        <div class="desk-row desk-labels"><span>文件名</span><span>大小</span><span>上次打开</span><span></span></div>
+        <div id="eh-recent" hidden></div>
+        <button class="desk-row desk-demo" data-welcome="btn-demo">
+          <span><i>PDF</i>PDF Studio 示例文档.pdf</span><span>45 KB</span><span>内置示例</span><span>体验示例 →</span>
+        </button>
+      </div>
+    </section>
+    <footer>需要修改原有段落或长文本续页？ <a href="/tools/edit-my-pdf/">打开原文编辑器 ↗</a></footer>
+  </div>
+</section>
 <div id="app">
   <!-- ===================== 功能区 ===================== -->
   <div id="ribbon">
     <div class="rb-tabs">
-      <a class="nav-back" href="https://github.com/Good-GGBood/pdf-studio" target="_blank" rel="noopener" aria-label="项目源码" title="项目源码"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m11.5 4-6 6 6 6M6 10h10"/></svg></a>
+      <button class="nav-back" id="desk-back" type="button" aria-label="返回工作台" title="返回工作台"><img src="/studio.svg" width="29" height="29" alt=""><span>PDF Studio</span></button>
 
-      <button class="mobile-pages" id="btn-mobile-side" aria-label="切换页面栏" aria-expanded="false" title="页面缩略图"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M8 3v14M5 7h1M5 10h1M5 13h1"/></svg></button><div class="office-quick" aria-label="快速访问"><button data-command="btn-undo" aria-label="撤销" title="撤销 (Ctrl+Z)"></button><button data-command="btn-redo" aria-label="重做" title="重做 (Ctrl+Y)"></button><button data-command="btn-print" aria-label="打印" title="打印 PDF"></button></div><div class="office-tabs" role="tablist" aria-label="PDF 功能"><button class="rb-tab active" data-tab="home">开始</button>
+      <button class="mobile-pages" id="btn-mobile-side" aria-label="切换页面栏" aria-expanded="false" title="页面缩略图"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M8 3v14M5 7h1M5 10h1M5 13h1"/></svg></button><div class="office-quick" aria-label="快速访问"><button data-command="btn-undo" aria-label="撤销" title="撤销 (Ctrl+Z)"></button><button data-command="btn-redo" aria-label="重做" title="重做 (Ctrl+Y)"></button><button data-command="btn-print" aria-label="打印" title="打印 PDF"></button></div><div class="current-file" aria-hidden="true"></div><div class="office-tabs" role="tablist" aria-label="PDF 功能"><button class="rb-tab active" data-tab="home">开始</button>
       <button class="rb-tab" data-tab="insert">插入</button>
       <button class="rb-tab" data-tab="page">页面</button>
       <button class="rb-tab" data-tab="form">表单</button>
@@ -22,7 +70,7 @@
       <button class="rb-tab" data-tab="convert">转换</button>
       <button class="rb-tab" data-tab="export">导出</button></div>
       <div class="rb-find">
-        <input id="rb-find" type="search" placeholder="搜索功能 (Ctrl+K)" title="输入关键词搜索所有功能，回车打开第一个结果，Esc 关闭" />
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input aria-label="搜索功能" id="rb-find" type="search" placeholder="搜索功能 (Ctrl+K)" title="输入关键词搜索所有功能，回车打开第一个结果，Esc 关闭" />
         <div class="rb-find-list" id="rb-find-list" hidden></div>
       </div>
       <div id="titlebar" class="rb-actions">
@@ -40,7 +88,7 @@
         <button class="mini tb-btn" id="btn-help" title="快捷键与操作说明（? 或 F1）">快捷键与帮助</button>
         <a href="/tools/pdf-studio/THIRD-PARTY.txt" target="_blank" rel="noopener">开源项目与许可 ↗</a>
       </div></details>
-      <button class="workspace-download" id="btn-quick-export" disabled>下载 PDF <span aria-hidden="true">↓</span></button>
+      <button class="workspace-download" id="btn-quick-export" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>下载 PDF</button>
     </div>
       </div><button id="btn-office-collapse" class="office-collapse" aria-label="收起功能区" title="收起功能区（也可双击标签）"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 12 5-5 5 5"/></svg></button>
     </div>
@@ -567,9 +615,15 @@
               </select>
               <button class="btn" id="btn-ocr">识别当前页</button>
             </div>
-            <p class="tip">首次识别需联网下载语言包（中文约 20MB），之后走缓存。</p>
+            <p class="tip">首次从本站加载识别模型，文档不离开浏览器。</p>
           </div>
           <div class="g-name">OCR 文字识别</div>
+        </div>
+        <div class="group grow-group">
+          <div class="g-body ocr-out-body">
+            <div id="ocr-out" class="ocr-out"><span class="tip">识别结果会显示在这里</span></div>
+          </div>
+          <div class="g-name">识别结果</div>
         </div>
         <div class="group">
           <div class="g-body">
@@ -656,12 +710,7 @@
           </div>
           <div class="g-name">处理</div>
         </div>
-        <div class="group grow-group">
-          <div class="g-body ocr-out-body">
-            <div id="ocr-out" class="ocr-out"><span class="tip">识别结果会显示在这里</span></div>
-          </div>
-          <div class="g-name">识别结果</div>
-        </div>
+
       </div>
 
       <!-- 保护 -->
@@ -1119,16 +1168,7 @@
           <div class="op-row" id="op-info-row"><span class="op-info" id="op-info">—</span></div>
           <div class="op-row"><button class="btn mini" id="op-del">删除对象</button></div>
         </div>
-        <div id="empty-hint" class="empty-hint">
-          <div class="welcome-label"><span></span> 文件在你的浏览器内处理</div>
-          <div class="welcome-symbol" aria-hidden="true"><svg viewBox="0 0 64 72"><path d="M12 4h27l13 13v48H12z"/><path d="M39 4v15h13M22 34h20M22 43h20M22 52h12"/></svg><span>PDF</span></div>
-          <h1>让每一份 PDF，更好用。</h1>
-          <p>拖入文件开始编辑，或从一张空白页面出发。</p>
-          <div class="welcome-actions"><button class="btn welcome-primary" data-welcome="btn-open">打开 PDF <span aria-hidden="true">↗</span></button><button class="btn" data-welcome="btn-new">新建空白文档</button><button class="welcome-demo" data-welcome="btn-demo">体验示例 →</button></div>
-          <div class="welcome-features"><span>标注与改字</span><i>·</i><span>合并与拆分</span><i>·</i><span>表单与 OCR</span><i>·</i><span>转换与导出</span></div>
-          <a class="welcome-editor" href="/tools/edit-my-pdf/">需要修改原有文字或长文本自动续页？打开原文编辑器 ↗</a>
-          <div id="eh-recent" class="eh-recent" hidden></div>
-        </div>
+        <div id="empty-hint" aria-hidden="true"></div>
       </div>
 
       <div class="statusbar reader-bar">
@@ -1256,7 +1296,7 @@
   </div>
   <div id="diff-tip" class="diff-tip" hidden></div>
   <div id="thumb-preview" class="thumb-preview" hidden><canvas></canvas><div class="tp-cap"></div></div>
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status"></div>
 
   <div id="meta-dlg" class="dialog" hidden>
     <div class="dialog-box meta-box">

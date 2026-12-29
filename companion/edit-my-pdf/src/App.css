@@ -719,3 +719,25 @@
     transition: none;
   }
 }
+
+/* A centered title must not paint over the handoff, history or download controls. */
+.app .app-bar { grid-template-columns:auto minmax(0,1fr) auto }
+.app .app-bar-center { overflow:hidden }
+.app .app-bar-center .doc-title { min-width:0; max-width:100% }
+.app .app-bar-center .doc-title-name { max-width:100%; overflow:hidden; text-overflow:ellipsis }
+@media(max-width:1230px) {
+  .app .app-bar .bar-insert span { display:none }
+  .app .app-bar .bar-insert { padding-inline:9px }
+}
+@media(max-width:980px) {
+  .app .app-brand-word, .app .doc-title-meta { display:none }
+}
+@media(max-width:700px) {
+  .app .app-bar .panels, .app .app-bar .history, .app .app-bar .bar-sep { display:none }
+  .app .app-bar .bar-insert, .app .app-bar .bar-open, .app .app-bar .bar-download { padding-inline:6px; width:30px; min-width:30px }
+  .app .bar-open-label, .app .bar-download-label { display:none }
+  .app .app-bar-end { gap:3px }
+}
+@media(max-width:600px) {
+  .app .app-bar { grid-template-columns:auto minmax(0,1fr) }
+}

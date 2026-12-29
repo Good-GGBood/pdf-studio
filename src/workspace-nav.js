@@ -135,7 +135,14 @@ export function initWorkspaceNavigation() {
     if(!button.querySelector('svg')){const icon=source.querySelector('svg');if(icon){const svg=icon.cloneNode(true);svg.setAttribute('aria-hidden','true');button.prepend(svg);}}
     const update=()=>{button.disabled=source.disabled;if(button.dataset.command.startsWith('tool:')){const active=source.classList.contains('active');button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}};
     new MutationObserver(update).observe(source,{attributes:true,attributeFilter:['class','disabled']});update();
-    button.addEventListener('click',()=>source.click());
+    button.addEventListener('click', event => {
+      if (source.id === 'btn-ocr') {
+        // The result textarea lives in the drawer, not on the ribbon.
+        event.stopPropagation();
+        openSettings(button, source);
+      }
+      source.click();
+    });
   }
   document.querySelector('.office-scroll.prev').addEventListener('click',()=>band.scrollBy({left:-330,behavior:'smooth'}));
   document.querySelector('.office-scroll.next').addEventListener('click',()=>band.scrollBy({left:330,behavior:'smooth'}));

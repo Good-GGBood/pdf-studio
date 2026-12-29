@@ -6,7 +6,12 @@ export async function initSiteIntegration({ openFiles, hasDocument, exportPdf, s
   const quickExport = document.getElementById('btn-quick-export');
   quickExport.addEventListener('click', () => document.getElementById('btn-export').click());
   const count = document.getElementById('page-count');
-  const updateAvailability = () => { quickExport.disabled = !Number(count.textContent); };
+  const sourceExport = document.getElementById('btn-export');
+  const updateAvailability = () => {
+    quickExport.disabled = !Number(count.textContent) || sourceExport.disabled;
+    quickExport.setAttribute('aria-busy', String(sourceExport.disabled && Number(count.textContent) > 0));
+  };
+  new MutationObserver(updateAvailability).observe(sourceExport, { attributes:true, attributeFilter:['disabled'] });
   new MutationObserver(updateAvailability).observe(count, {childList:true,subtree:true,characterData:true});
   updateAvailability();
   initWorkspaceNavigation();
@@ -40,7 +45,7 @@ export async function initSiteIntegration({ openFiles, hasDocument, exportPdf, s
   });
 
   const previous = document.getElementById('btn-previous-draft');
-  previous.hidden = !await store.loadPreviousDraft();
+  previous.hidden = !await store.loadPreviousDraft().catch(() => null);
   previous.addEventListener('click', async () => {
     previous.disabled = true;
     try {
@@ -63,9 +68,9 @@ export async function initSiteIntegration({ openFiles, hasDocument, exportPdf, s
       if (!response.ok) throw new Error('示例加载失败，请重试。');
       await backupCurrent();
       const bytes = await response.arrayBuffer();
-      await openFiles([new File([bytes], 'PDF工作台示例.pdf', { type: 'application/pdf' })]);
-      await saveDraft();
-      previous.hidden = !await store.loadPreviousDraft();
+      if (!await openFiles([new File([bytes], 'PDF工作台示例.pdf', { type: 'application/pdf' })], false, false)) return;
+      if (!await saveDraft()) throw new Error('示例已打开，但本机存储不可用。请及时下载。');
+      previous.hidden = !await store.loadPreviousDraft().catch(() => null);
     } catch (error) { notify(error.message, 'err'); }
     finally { button.disabled = false; }
   });
@@ -83,7 +88,7 @@ export async function initSiteIntegration({ openFiles, hasDocument, exportPdf, s
       if (!imported || !await saveDraft()) throw new Error('文档尚未完整保存，中转记录已保留，请重试。');
       await acknowledgeTransfer(token, 'studio');
       url.searchParams.delete('transfer'); history.replaceState(null, '', url);
-      previous.hidden = !await store.loadPreviousDraft();
+      previous.hidden = !await store.loadPreviousDraft().catch(() => null);
       notify('已接收原文编辑器中的 PDF，可继续处理。', 'ok');
       return;
     } catch (error) {

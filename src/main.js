@@ -2,6 +2,8 @@ import { droppedFiles, isInsertImage, readInsertImage, imagePlacement } from './
 import './style.css';
 import './navigation.css';
 import './reader.css';
+import './studio.css';
+import { initDesk } from './desk.js';
 import { readerScale, PDF_CSS_SCALE } from './reader-geometry.js';
 import { initReaderControls, initSidebarViews } from './reader-controls.js';
 import * as V from './viewer.js';
@@ -268,10 +270,10 @@ async function getPdf(docId) {
   return pdf;
 }
 
-async function openFiles(files, append = false) {
+async function openFiles(files, append = false, remember = true) {
   const list = [...files].filter((f) => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
   if (!list.length) return toast('请选择 PDF 文件');
-  const staged = await stagePdfFiles(append ? list : list.slice(0, 1), {
+  const staged = await stagePdfFiles(list, {
     open: V.openDocument, decrypt: T.decryptPdf, dispose: V.disposeDocument,
     password: (name) => dialog({ title: '需要密码', sub: `${name} 已加密，请输入打开密码`, value: '', multiline: false }),
     fail: (name, error) => toast(`无法打开 ${name}：${error.message || '文件无效'}`, 'err')
@@ -303,7 +305,7 @@ async function openFiles(files, append = false) {
         if (fields.length) { S.formDocId = id; renderFormFields(fields); }
       } catch { /* 无表单 */ }
     }
-    D.addRecent(record.name, record.original).then(renderRecent).catch(() => {});
+    if (remember) D.addRecent(record.name, record.original).then(renderRecent).catch(() => {});
   }
   const names = [...S.docs.values()].map((d) => d.name);
   if (!append || !S.title) S.title = names[0] || 'document.pdf';
@@ -365,6 +367,7 @@ async function newDocument() {
   setTool('select');
   await renderThumbs();
   await showPage(0, { noSave: true });
+  markDirty();
   toast('已新建空白 A4 文档，用「插入 → 空白页」加页', 'ok');
 }
 
@@ -456,6 +459,7 @@ async function showPage(i, opts = {}) {
   const previousPage = S.cur;
   const anchor = opts.readerAnchor || reader?.capture();
   busy = true;
+  $('#stage').setAttribute('aria-busy', 'true');
   const revision = documentRevision;
   try {
     S.cur = clamp(i, 0, S.pages.length - 1);
@@ -499,7 +503,20 @@ async function showPage(i, opts = {}) {
       pendingPage = null;
       showPage(p.i, p.opts);
     }
+    if (!busy) {
+      $('#stage').removeAttribute('aria-busy');
+      $('#stage').dispatchEvent(new Event('studio-render-idle'));
+    }
   }
+}
+
+// A fit-to-page redraw may start between preflight and download. Wait for
+// the render queue to drain, but never continue with a replacement document.
+async function waitForPageRender(revision) {
+  while (busy && revision === documentRevision) {
+    await new Promise(resolve => $('#stage').addEventListener('studio-render-idle', resolve, { once:true }));
+  }
+  if (revision !== documentRevision) throw new Error('文档已切换，本次导出已取消。');
 }
 
 function normRot(r) {
@@ -530,8 +547,8 @@ async function buildTextLayer(page, base, scale) {
   const help = $('#text-edit-help');
   help.hidden = false;
   $('#text-edit-message').textContent = items.length
-    ? '双击原文即可改字，也可先点“编辑文字”。'
-    : '本页未检测到文字层（可能为扫描件、图片或空白页），可先 OCR 或添加文字。';
+    ? '双击页面中的文字即可修改。'
+    : '本页没有文字层，可添加文字或使用 OCR。';
   $('#btn-text-edit-ocr').hidden = !!items.length;
   $('#btn-text-edit-add').hidden = !!items.length;
   $('#btn-text-edit-mode').hidden = !items.length;
@@ -1981,6 +1998,7 @@ $$('#tools .tool').forEach((b) => {
 
 document.addEventListener('keydown', (e) => {
   const t = e.target;
+  if (e.defaultPrevented || t?.closest?.('[role=tablist]') && !e.ctrlKey && !e.metaKey) return;
   if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); anno.undo() && updateChrome(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); anno.redo() && updateChrome(); return; }
@@ -2228,7 +2246,9 @@ $('#img-input').addEventListener('change',async(event)=>{
 document.addEventListener('paste',event=>{
   if(event.target.closest?.('input,textarea,[contenteditable="true"]'))return;
   const files=Array.from(event.clipboardData?.files||[]).filter(isInsertImage);if(!files.length)return;
-  event.preventDefault();void insertImageFiles(files);
+  event.preventDefault();
+  if (!$('#desk').hidden) void imagesAsDocument(files);
+  else void insertImageFiles(files);
 });
 
 /* ================= 打开 / 新建 / 合并 ================= */
@@ -2270,6 +2290,7 @@ window.addEventListener('drop', async (e) => {
   try {
     const {pdf,images}=droppedFiles(e.dataTransfer.files);
     if(pdf.length)await openFiles(pdf,false);
+    else if(images.length && !$('#desk').hidden)await imagesAsDocument(images);
     else if(images.length){
       const target=document.elementFromPoint(e.clientX,e.clientY),slot=target?.closest('.pv-slot');
       if(scrollCtl&&slot&&Number(slot.dataset.i)!==S.cur)await showPage(Number(slot.dataset.i));
@@ -3196,7 +3217,7 @@ $('#btn-ocr').addEventListener('click', async () => {
   const btn = $('#btn-ocr');
   const out = $('#ocr-out');
   btn.disabled = true;
-  out.textContent = '准备中…（首次需下载语言包）';
+  out.textContent = '正在加载本地识别引擎和语言包…';
   try {
     const spec = S.pages[S.cur];
     const doc = await getPdf(spec.docId);
@@ -3211,17 +3232,21 @@ $('#btn-ocr').addEventListener('click', async () => {
     });
     out.innerHTML = '';
     const ta = document.createElement('textarea');
+    ta.setAttribute('aria-label', 'OCR 识别结果');
     ta.value = text || '（没有识别到文字）';
     ta.rows = 8;
     out.appendChild(ta);
     const copy = document.createElement('button');
     copy.className = 'mini';
     copy.textContent = '复制';
-    copy.onclick = async () => { await navigator.clipboard.writeText(ta.value); toast('已复制'); };
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(ta.value); toast('已复制'); }
+      catch { ta.focus(); ta.select(); toast('已选中识别结果，请手动复制。'); }
+    };
     out.appendChild(copy);
   } catch (e) {
     console.error(e);
-    out.textContent = '识别失败：' + e.message + '（语言包需联网下载）';
+    out.textContent = '识别失败，请检查站点的 OCR 资源后重试：' + e.message;
   } finally {
     btn.disabled = false;
   }
@@ -3546,6 +3571,7 @@ function exportFileName(extra = '', nPages = 0) {
   return /\.[a-z0-9]{2,4}$/i.test(clean) ? clean : `${clean}.pdf`;
 }
 async function doExport(subset) {
+  if ($('#btn-export').disabled && S.pages.length) return;
   if (!S.pages.length) return toast('先新建或打开一个文档');
   const list = subset || S.pages;
   const label = $('#btn-export span');
@@ -3553,40 +3579,43 @@ async function doExport(subset) {
   const bar = $('#export-bar');
   const barI = bar ? bar.querySelector('i') : null;
   $('#btn-export').disabled = true;
-  label.textContent = '导出中…';
-  saveCurrent();
-  const openN = S.pages.reduce((acc, p) => acc + (p.model || []).filter((m) => m.type !== 'field' && m.type !== 'link' && !m.resolved).length, 0);
-  if ($('#opt-precheck')?.checked) {
-    const issues = [];
-    if (openN) issues.push(`• 还有 ${openN} 条批注没标「已解决」`);
-    const rngNow = parseRange($('#wm-range')?.value || '', S.pages.length);
-    const lowNow = lowWarnPages(rngNow, S.pages).length;
-    if (lowNow) issues.push(`• ${lowNow} 页分辨率不足 150 dpi（打印会糊）`);
-    let mixNow = null;
-    try { mixNow = await rangeSizeMix(rngNow, S.pages); } catch { mixNow = null; }
-    if (mixNow && mixNow.diff) issues.push(`• ${mixNow.diff} 页纸张与首页（${mmOfKey(mixNow.first) || mixNow.first}）不同（混排会错位）`);
-    let worseNow = 0;
-    for (const [wi, wk] of diffMarks.entries()) {
-      if (wk !== 'worse') continue;
-      if (rngNow.length && !rngNow.includes(wi)) continue;
-      worseNow += 1;
-    }
-    if (worseNow) issues.push(`• ${worseNow} 页比上次体检变差（缩略图上有红色「差」角标）`);
-    const missReq = (S.formFieldsCache || []).filter((f) => {
-      if (!f.required || f.readOnly) return false;
-      const v = S.formValues[f.name];
-      const val = v === undefined ? f.value : v;
-      return f.type === 'PDFCheckBox' ? !val : !String(val || '').trim();
-    });
-    if (missReq.length) {
-      issues.push(`• 还有 ${missReq.length} 个必填字段没填：${missReq.slice(0, 4).map((f) => f.name).join('、')}${missReq.length > 4 ? ' 等' : ''}`);
-    }
-    if (issues.length) {
-      const go = await confirmDialog('导出前体检', `${issues.join(chr10())}${chr10()}${chr10()}仍然导出吗？`);
-      if (!go) { label.textContent = old; $('#btn-export').disabled = false; return; }
-    }
-  }
+  const revision = documentRevision;
   try {
+    label.textContent = '导出中…';
+    await waitForPageRender(revision);
+    saveCurrent();
+    const openN = S.pages.reduce((acc, p) => acc + (p.model || []).filter((m) => m.type !== 'field' && m.type !== 'link' && !m.resolved).length, 0);
+    if ($('#opt-precheck')?.checked) {
+      const issues = [];
+      if (openN) issues.push(`• 还有 ${openN} 条批注没标「已解决」`);
+      const rngNow = parseRange($('#wm-range')?.value || '', S.pages.length);
+      const lowNow = lowWarnPages(rngNow, S.pages).length;
+      if (lowNow) issues.push(`• ${lowNow} 页分辨率不足 150 dpi（打印会糊）`);
+      let mixNow = null;
+      try { mixNow = await rangeSizeMix(rngNow, S.pages); } catch { mixNow = null; }
+      if (mixNow && mixNow.diff) issues.push(`• ${mixNow.diff} 页纸张与首页（${mmOfKey(mixNow.first) || mixNow.first}）不同（混排会错位）`);
+      let worseNow = 0;
+      for (const [wi, wk] of diffMarks.entries()) {
+        if (wk !== 'worse') continue;
+        if (rngNow.length && !rngNow.includes(wi)) continue;
+        worseNow += 1;
+      }
+      if (worseNow) issues.push(`• ${worseNow} 页比上次体检变差（缩略图上有红色「差」角标）`);
+      const missReq = (S.formFieldsCache || []).filter((f) => {
+        if (!f.required || f.readOnly) return false;
+        const v = S.formValues[f.name];
+        const val = v === undefined ? f.value : v;
+        return f.type === 'PDFCheckBox' ? !val : !String(val || '').trim();
+      });
+      if (missReq.length) {
+        issues.push(`• 还有 ${missReq.length} 个必填字段没填：${missReq.slice(0, 4).map((f) => f.name).join('、')}${missReq.length > 4 ? ' 等' : ''}`);
+      }
+      if (issues.length) {
+        const go = await confirmDialog('导出前体检', `${issues.join(chr10())}${chr10()}${chr10()}仍然导出吗？`);
+        if (!go) return;
+      }
+    }
+    await waitForPageRender(revision);
     const bytes = await bakePdf({
       subset,
       onProgress: (n, total) => {
@@ -5767,6 +5796,7 @@ async function setDocument(bytes, name) {
   await renderThumbs();
   await loadPageLabels(bytes);
   await showPage(0, { noSave: true });
+  markDirty();
   scanLowPages().catch(() => {});
   wireRangeChecks();
   loadTxtOpts();
@@ -5808,30 +5838,25 @@ async function bakeAndSet(fn, name = null, opts = undefined) {
 }
 
 /* ---------- 图片转 PDF ---------- */
-let img2pdfInput = null;
+async function imagesAsDocument(files) {
+  if (imageImportBusy) return toast('图片正在处理，请稍候。');
+  imageImportBusy = true;
+  try {
+    toast('正在合成 ' + files.length + ' 张图片…');
+    const items = [];
+    for (const file of files) {
+      const image = await readInsertImage(file);
+      const bytes = Uint8Array.from(atob(image.src.split(',')[1]), ch => ch.charCodeAt(0));
+      items.push({ bytes, type: 'image/png' });
+    }
+    const bytes = await T.imagesToPdf(items, { size: $('#resize-size').value || 'A4' });
+    await setDocument(bytes, '图片合成.pdf');
+    toast('已生成 ' + items.length + ' 页', 'ok');
+  } catch (e) { fail(e, '合成失败'); }
+  finally { imageImportBusy = false; }
+}
 $('#btn-img2pdf').addEventListener('click', () => {
-  if (!img2pdfInput) {
-    img2pdfInput = document.createElement('input');
-    img2pdfInput.type = 'file';
-    img2pdfInput.accept = 'image/*';
-    img2pdfInput.multiple = true;
-    img2pdfInput.style.display = 'none';
-    document.body.appendChild(img2pdfInput);
-    img2pdfInput.addEventListener('change', async () => {
-      const files = [...img2pdfInput.files];
-      img2pdfInput.value = '';
-      if (!files.length) return;
-      toast(`正在合成 ${files.length} 张图片…`);
-      try {
-        const items = [];
-        for (const f of files) items.push({ bytes: new Uint8Array(await f.arrayBuffer()), type: f.type || '' });
-        const bytes = await T.imagesToPdf(items, { size: $('#resize-size').value || 'A4' });
-        await setDocument(bytes, '图片合成.pdf');
-        toast(`已生成 ${items.length} 页`, 'ok');
-      } catch (e) { fail(e, '合成失败'); }
-    });
-  }
-  img2pdfInput.click();
+  pickFiles('image/png,image/jpeg,image/webp,image/gif,image/bmp', true, imagesAsDocument);
 });
 
 /* ---------- 页眉页脚 ---------- */
@@ -8375,6 +8400,7 @@ function pickFiles(accept, multiple, cb) {
   inp.multiple = multiple;
   inp.style.display = 'none';
   document.body.appendChild(inp);
+  inp.addEventListener('cancel', () => inp.remove(), { once: true });
   inp.addEventListener('change', () => {
     const fs = [...inp.files];
     inp.remove();
@@ -8586,11 +8612,12 @@ $('#btn-pdfa').addEventListener('click', async () => {
 $('#btn-compare').addEventListener('click', () => {
   if (!needDoc()) return;
   pickFiles('application/pdf,.pdf', false, async (files) => {
+    let A, B;
     try {
-      const A = await V.openDocument(await bakePdf());
-      const B = await V.openDocument(new Uint8Array(await files[0].arrayBuffer()));
+      A = await V.openDocument(await bakePdf());
+      B = await V.openDocument(new Uint8Array(await files[0].arrayBuffer()));
       openCompare(A, B, files[0].name);
-    } catch (e) { fail(e, '打开对比文件失败'); }
+    } catch (e) { await Promise.all([V.disposeDocument(A), V.disposeDocument(B)]); fail(e, '打开对比文件失败'); }
   });
 });
 
@@ -8652,27 +8679,32 @@ function openCompare(A, B, name) {
   };
 
   const go = (d) => {
+    if (drawing) return;
     at = clamp(at + d, 0, total - 1);
-    draw();
+    refresh();
   };
   box.querySelector('#cmp-prev').addEventListener('click', () => go(-1));
   box.querySelector('#cmp-next').addEventListener('click', () => go(1));
   const close = () => {
+    if (!mask.isConnected) return;
     mask.remove();
-    if (A.destroy) A.destroy();
-    if (B.destroy) B.destroy();
+    document.removeEventListener('keydown', esc);
+    void Promise.all([V.disposeDocument(A), V.disposeDocument(B)]);
   };
   box.querySelector('#cmp-close').addEventListener('click', close);
   mask.addEventListener('click', (e) => {
     if (e.target === mask) close();
   });
-  document.addEventListener('keydown', function esc(e) {
-    if (e.key === 'Escape') {
-      close();
-      document.removeEventListener('keydown', esc);
-    }
-  });
-  draw();
+  function esc(e) { if (e.key === 'Escape') close(); }
+  document.addEventListener('keydown', esc);
+  let drawing = false;
+  async function refresh() {
+    drawing = true;
+    try { await draw(); }
+    catch (e) { if (mask.isConnected) fail(e, '对比失败'); }
+    finally { drawing = false; }
+  }
+  refresh();
 }
 
 /* ---- 书签目录（读取原大纲 + 自定义书签写入） ---- */
@@ -10457,13 +10489,15 @@ async function renderEmptyRecent() {
   if (!box) return;
   const list = await D.listRecent().catch(() => []);
   if (!list.length) { box.hidden = true; box.innerHTML = ''; return; }
-  const top = list.slice(0, 3);
-  box.innerHTML = `<span class="eh-r-tip">接着上次的：</span>`;
-  top.forEach((r) => {
+  box.replaceChildren();
+  list.forEach((r) => {
     const b = document.createElement('button');
-    b.className = 'eh-r-item';
+    b.className = 'desk-row';
     b.title = `${r.name}\n${fmtRecentTime(r.at)} · ${(r.size / 1048576).toFixed(1)}MB`;
-    b.textContent = r.name.length > 22 ? `${r.name.slice(0, 20)}…` : r.name;
+    b.innerHTML = '<span><i>PDF</i></span><span></span><span></span><span>打开 →</span>';
+    b.children[0].append(document.createTextNode(r.name));
+    b.children[1].textContent = r.size < 1048576 ? Math.ceil(r.size / 1024) + ' KB' : (r.size / 1048576).toFixed(1) + ' MB';
+    b.children[2].textContent = fmtRecentTime(r.at);
     b.addEventListener('click', async () => {
       const rec = await D.getRecent(r.id).catch(() => null);
       if (!rec) return toast('这条记录已失效', 'err');
@@ -10709,7 +10743,7 @@ $('#ep-next').addEventListener('click', () => epStep(1));
 /* 导出面板里 ←/→ 翻预览、双击预览图放大 —— 手不离键盘就能核一遍 */
 document.addEventListener('keydown', (e) => {
   const t = e.target;
-  if (t && t.matches && t.matches('input, textarea, select')) return;
+  if (e.defaultPrevented || t?.closest?.('[role=tablist],input,textarea,select')) return;
   if (document.querySelector('.rb-tab.active')?.dataset.tab !== 'export') return;
   if (e.key === 'ArrowLeft') { e.preventDefault(); epStep(-1); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); epStep(1); }
@@ -11002,7 +11036,7 @@ function rbGo(item) {
     item.btn.dispatchEvent(reveal);
     const target = reveal.detail.target;
     target.scrollIntoView({ block: 'nearest', inline: 'center' });
-    target.classList.remove('rb-flash');
+    document.querySelectorAll('.rb-flash').forEach(item => item.classList.remove('rb-flash'));
     void target.offsetWidth;
     target.classList.add('rb-flash');
   }, 30);
@@ -11168,6 +11202,12 @@ window.addEventListener('pagehide', () => {
   if (S.docs.size) doSaveDraft();
 });
 initSidebarViews();
+initDesk({
+  store: D, save: flushDraft, renderRecent: renderEmptyRecent, toast,
+  hasDocument: () => S.pages.length > 0,
+  choose: (multiple, receive) => pickFiles('application/pdf,.pdf', multiple, receive),
+  open: openFiles, reveal: btn => rbGo({ btn, tab: btn.closest('.rb-panel').dataset.panel })
+});
 void initSiteIntegration({
   openFiles, hasDocument: () => S.docs.size > 0, store: D, restoreDraft, restoreDefault: tryRestoreDraft, saveDraft: flushDraft, notify: toast,
   exportPdf: async () => {
@@ -13704,4 +13744,3 @@ $('#thumb-list')?.addEventListener('contextmenu', (e) => {
   e.stopPropagation();
   openBadgeMenu(badge, badge.classList.contains('nb') ? 'nb' : badge.classList.contains('pn') ? 'pn' : badge.classList.contains('low') ? 'low' : 'size', i);
 }, true);
-
