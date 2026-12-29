@@ -1,0 +1,104 @@
+/* The panel takes layout space, never covers the part of the page being read. */
+.reader-workspace { display:flex; flex:1; min-height:0; min-width:0 }
+.reader-workspace > .viewport { min-width:0 }
+#btn-find, #find-panel button, #find-panel select {
+  display:inline-flex; align-items:center; justify-content:center;
+  gap:6px; padding:0 8px; height:32px; color:var(--text2); border:1px solid transparent;
+  background:transparent; border-radius:6px; font:inherit; cursor:pointer; white-space:nowrap;
+}
+#btn-find svg, #find-panel svg { width:17px; height:17px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+#btn-find { font-size:12px; height:29px; padding:0 9px; border-color:var(--line); gap:7px }
+#btn-find kbd { font:11px 'Segoe UI',sans-serif; color:var(--text3); background:var(--bg); padding:1px 5px; border-radius:4px }
+#btn-find:hover, #btn-find[aria-expanded=true], #find-panel button:hover:enabled { color:var(--blue); background:var(--blue-l) }
+
+#find-panel {
+  flex:0 0 clamp(312px,26vw,398px); display:flex; flex-direction:column; min-height:0;
+  border-left:1px solid var(--line-d); background:var(--panel); color:var(--text);
+  font-size:13px; font-variant-numeric:tabular-nums; overflow:auto; overscroll-behavior:contain;
+  --edge:15px;
+}
+#find-panel > :not(#search-results) { flex-shrink:0 }
+#find-panel header, .find-summary, #find-panel footer, .find-pages, .find-row { display:flex; align-items:center; gap:6px }
+#find-panel header, .find-summary, #find-panel footer, .find-pages { padding:10px var(--edge); justify-content:space-between }
+#find-panel header { padding-top:14px }
+#find-panel .find-switch { display:flex; padding:3px; border-radius:8px; background:var(--bg) }
+#find-panel .find-switch button { height:28px; padding:0 18px; font-weight:500 }
+#find-panel .find-switch [aria-pressed=true] { background:var(--panel); color:var(--blue); box-shadow:0 1px 4px #12254f20; font-weight:600 }
+#find-panel #search-close { padding:0; width:32px }
+.find-fields { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding:2px var(--edge) 13px; border-bottom:1px solid var(--line) }
+.find-row, .find-entry { min-width:0 }
+.find-entry { flex:1; position:relative }
+#find-panel input, #find-panel select, #find-panel .find-row > button {
+  border:1px solid var(--line-d); background:var(--panel); color:var(--text);
+  height:34px; font:inherit; min-width:0; padding:0 9px; border-radius:6px;
+}
+#find-panel .find-row > button { flex-shrink:0 }
+#find-panel button:disabled { opacity:.46; cursor:default }
+#find-panel #search-input { width:100%; padding-right:31px }
+#find-panel #search-clear { position:absolute; right:2px; top:3px; height:28px; padding:0 7px; font-size:18px; color:var(--text3) }
+#find-panel :is(input,select):focus { outline:2px solid var(--blue-l); border-color:var(--blue) }
+#find-panel select, #search-rule { width:0; height:31px; font-size:12px; flex:1.3; color:var(--text2) }
+#find-panel #search-scope { flex:1 }
+#search-rule { display:flex; align-items:center; padding-left:9px }
+#find-replace input { flex:1 }
+#find-replace p, .find-note { color:var(--text3); font-size:12px; margin:7px 0 0; line-height:1.65 }
+#find-panel .find-summary { font-size:12px; color:var(--text2); padding-block:6px; min-height:41px }
+#find-panel .find-summary button, #find-panel .find-link { height:28px; color:var(--blue); font-size:12px }
+#find-panel .find-summary button { margin-right:-6px }
+#search-results { flex:1; overflow:auto; padding:0 8px 12px; min-height:84px; overscroll-behavior:contain; scrollbar-width:thin }
+#search-results:focus-visible { outline:2px solid var(--blue); outline-offset:-2px }
+#find-panel .find-note { padding:8px; margin-top:0 }
+#find-panel .find-error { color:var(--text2); border-left:2px solid #d68c16; background:var(--bg) }
+#find-panel .find-recent { width:100%; display:block; text-align:left; overflow:hidden; text-overflow:ellipsis }
+#find-panel .find-forget { float:right; color:var(--blue); font-size:12px }
+#find-panel .find-result {
+  width:100%; display:block; text-align:left; height:auto; white-space:normal; padding:10px;
+  border-radius:7px; margin-bottom:3px; color:var(--text); line-height:1.5;
+}
+#find-panel .find-result[aria-current] { background:var(--blue-l); box-shadow:inset 3px 0 var(--blue) }
+.find-meta { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--blue); font-weight:600; margin-bottom:4px }
+.find-meta small, .find-captures { color:var(--text3); font-weight:400; font-size:11px }
+.find-snippet, .find-captures { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere }
+.find-captures { margin-top:4px }
+.find-snippet mark { background:#ffeb9a; color:#573b04; padding:0 1px; border-radius:2px }
+#find-panel .find-pages, #find-panel footer { border-top:1px solid var(--line); gap:3px; font-size:12px; padding:8px 10px }
+#find-panel .find-pages { padding-block:3px; color:var(--text3) }
+#find-panel footer button { padding:0 6px }
+#find-panel #btn-hi-all, #find-panel #btn-replace-all { background:#2858d8; color:white; border-color:transparent }
+#find-panel :is(#btn-hi-all,#btn-replace-all):hover:enabled { background:#1946bf }
+.find-mark { position:absolute; top:0; height:100%; border-radius:1px; background:#ffd32978; pointer-events:none }
+.find-mark.current { background:#fe9b208c; outline:1.5px solid #d56800; scroll-margin:32px }
+.thumb .tb.hit {
+  pointer-events:auto; cursor:pointer; height:18px; width:auto; min-width:18px;
+  line-height:18px; font-size:11px; font-weight:600; font-style:normal;
+  padding:0 4px; border-radius:6px; background:#2858d8; text-align:center;
+}
+.thumb .tb.hit:hover { background:#153da0 }
+@media(max-width:940px) {
+  #btn-find kbd { display:none }
+  #find-panel { --edge:11px; flex-basis:298px }
+  #find-panel footer button { padding:0 4px }
+}
+@media(max-width:810px) {
+  .reader-workspace { flex-direction:column }
+  #stage:has(#find-panel:not([hidden])) #text-edit-help { display:none }
+  #find-panel { flex:0 1 53%; min-height:min(255px,72%); border-left:0; border-top:1px solid var(--line-d); --edge:11px }
+  #find-panel header { padding-block:4px }
+  #find-panel .find-fields { gap:5px; padding-block:0 6px }
+  #find-panel input { font-size:16px }
+  #find-panel #find-replace button { font-size:12px; padding:0 5px }
+  #find-panel .find-summary { padding-block:1px; min-height:29px }
+  #find-panel footer { padding-block:4px }
+  #find-panel .find-result { padding:6px 9px }
+  #search-results { min-height:64px }
+  #find-panel .find-pages { padding-block:0 }
+  #find-panel .find-pages button { height:26px }
+  #find-panel:has(#find-replace:not([hidden])) { flex-basis:68% }
+}
+@media(max-width:540px) {
+  #btn-find { padding:0 5px; gap:3px }
+}
+@media(max-width:810px) and (max-height:680px) {
+  #find-panel { flex-basis:67% }
+  #find-panel:has(#find-replace:not([hidden])) { flex-basis:84% }
+}

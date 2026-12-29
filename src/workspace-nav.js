@@ -16,7 +16,7 @@ export function initWorkspaceNavigation() {
     page: [ ['页面操作',['btn-organize','btn-rot-l','btn-rot-r','btn-copypage','btn-del-page']], ['版面调整',['btn-crop','btn-resize','btn-nup','btn-booklet']], ['扫描整理',['btn-scan','btn-clean','btn-deskew']], ['拆分与提取',['settings:拆分与提取','btn-split-bm','btn-reverse','btn-autooutline']], ['更多',['settings:页面详细设置']] ],
     form: [ ['填写表单',['settings:填写表单','btn-form-next','btn-form-clear']], ['制作表单',['btn-field','settings:字段类型与选项']], ['表单数据',['btn-form-load','btn-form-csv']] ],
     tools: [ ['文字识别',['btn-ocr','btn-ocrpdf','btn-ocrall']], ['文档优化',['btn-compress','btn-shrink','btn-compare']], ['提取与转换',['btn-2img','btn-longimg','btn-txt','btn-copytext']], ['阅读与属性',['btn-tts','btn-night','btn-meta']], ['更多',['settings:工具详细设置']] ],
-    protect: [ ['文档密码',['btn-encrypt','btn-decrypt']], ['内容脱敏',['btn-maskword','btn-redact']], ['文档检查',['btn-audit']], ['查找与替换',['settings:查找与替换']] ],
+    protect: [ ['文档密码',['btn-encrypt','btn-decrypt']], ['内容脱敏',['btn-maskword','btn-redact']], ['文档检查',['btn-audit']], ['查找与替换',['btn-replace']] ],
     convert: [ ['Office 文档',['btn-docx','btn-xlsx','btn-table']], ['其他格式',['btn-tohtml','btn-pdfa','btn-extractimg']], ['转换设置',['btn-scan-preset','settings:转换详细设置']] ],
     export: [ ['PDF 输出',['btn-export','btn-print','btn-preview','btn-diagnose']], ['图片输出',['btn-png','btn-copyimg']], ['快捷预设',['preset-print','preset-submit','preset-archive']], ['输出设置',['settings:导出详细设置']] ],
   };
@@ -48,7 +48,7 @@ export function initWorkspaceNavigation() {
       const text = document.createElement('span'); text.textContent=name.slice(9); button.append(text);
       button.setAttribute('aria-expanded','false'); button.setAttribute('aria-controls','tool-panel');
       button.addEventListener('click',()=>{
-        const anchors={'文字水印与页码':'wm-text','填写表单':'form-fields','字段类型与选项':'field-kind','拆分与提取':'range-input','查找与替换':'replace-text'};
+        const anchors={'文字水印与页码':'wm-text','填写表单':'form-fields','字段类型与选项':'field-kind','拆分与提取':'range-input'};
         openSettings(button,document.getElementById(anchors[name.slice(9)]));
       });
       return button;
@@ -121,7 +121,7 @@ export function initWorkspaceNavigation() {
   new MutationObserver(sync).observe(document.body,{attributes:true,attributeFilter:['class']});
   fileMenu.addEventListener('toggle',()=>{if(fileMenu.open)closeSettings();});
   document.getElementById('btn-panel-close').addEventListener('click',()=>closeSettings(true));
-  document.addEventListener('click',event=>{if(!event.target.closest('#tool-panel,.office-details,.rb-find,#dialog'))closeSettings();});
+  document.addEventListener('click',event=>{if(!event.target.closest('#tool-panel,.office-details,.rb-find,#dialog,a[download]'))closeSettings();});
   document.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&document.body.classList.contains('office-settings-open')){event.preventDefault();event.stopPropagation();closeSettings(true);}
   },{capture:true});

@@ -731,7 +731,7 @@
               <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h7M9 16h7"/></svg><span>提取文字</span>
             </button>
             <div class="mini-stack">
-              <input id="txt-range" class="rb-inp" style="width:74px" placeholder="全部页" title="只提取这些页：如 1-3,5 / odd / even / last3；留空=全部页（右键有快捷范围）" />
+              <input id="txt-range" class="rb-inp" style="width:118px" aria-label="文字提取和复制范围" placeholder="提取范围：全文" title="只提取这些页：如 1-3,5 / odd / even / last3；留空=全部页（右键有快捷范围）" />
               <label class="chk mini" title="勾上后不写「===== 第 N 页 =====」这种分隔，方便直接粘进 Word"><input type="checkbox" id="txt-nohead" /> 不带页码</label>
               <select id="txt-indent" class="rb-select" title="保留多少缩进：每级几个空格（0 = 全部顶格）">
                 <option value="0">不缩进</option>
@@ -741,8 +741,8 @@
               </select>
               <label class="chk mini" title="把识别到的表格按行输出成 a | b | c，粘到 Excel 或 Word 里能直接分列"><input type="checkbox" id="txt-table" checked /> 表格用 |</label>
             </div>
-            <button class="tool big" id="btn-copytext" title="把全部页面的文字一次性复制到剪贴板">
-              <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="12" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/></svg><span>复制全文</span>
+            <button class="tool big" id="btn-copytext" title="按文字提取范围复制，默认全文。可在工具详细设置中选择页码">
+              <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="12" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/></svg><span>复制文字</span>
             </button>
             <button class="tool big" id="btn-plabel" title="给页码编样式：前言用小罗马、正文从 1 重新起、加 P- 前缀（阅读器地址栏与打印页码都跟着变）">
               <svg viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M7 9v10M17 9v10"/><path d="M9.5 12h5M9.5 15.5h5"/></svg><span>页码样式</span>
@@ -753,7 +753,7 @@
             <button class="tool big" id="btn-ocrall" title="对全部页面批量识别并写入可搜索文字层">
               <svg viewBox="0 0 24 24"><rect x="4" y="3" width="12" height="16" rx="1.5"/><rect x="8" y="6" width="12" height="15" rx="1.5"/><path d="M11 11h6M11 14h6M11 17h4"/></svg><span>全篇OCR</span>
             </button>
-            <button class="tool big" id="btn-tts" title="朗读当前页文字（浏览器语音合成，可再点停止）">
+            <button class="tool big" id="btn-tts" title="使用本地语音朗读当前页，再点停止">
               <svg viewBox="0 0 24 24"><path d="M4 10v4h3l4 3V7L7 10z"/><path d="M15 9.5a3.5 3.5 0 0 1 0 5M17.5 7a7 7 0 0 1 0 10"/></svg><span>朗读</span>
             </button>
             <button class="tool big" id="btn-night" title="夜间阅读：整页反色，不改变文件内容">
@@ -829,19 +829,10 @@
         </div>
         <div class="group">
           <div class="g-body">
-            <div class="srow"><span>查找</span>
-              <input id="find-text" class="rb-inp" placeholder="原文片段" />
-            </div>
-            <div class="srow"><span>替换</span>
-              <input id="replace-text" class="rb-inp" placeholder="新文字（留空=只盖不写）" />
-              <button class="btn" id="btn-replace-all">全部替换</button>
-              <i class="find-count" id="find-count"></i>
-              <button class="mini" id="btn-find-list" title="把查找词放进底栏搜索，逐处跳着看">列出来</button>
-            </div>
-            <div class="srow"><label class="chk"><input type="checkbox" id="opt-replace-page" /> 只处理当前页</label>
-              <label class="chk"><input type="checkbox" id="opt-replace-sel" /> 只处理选中的页</label>
-            </div>
-            <p class="tip">覆盖式替换：白块盖住原文再写新字，不重排、不改字号。原文仍在文件里，要彻底删掉请再点「真密文」。</p>
+            <button class="tool big" id="btn-replace" title="查找并覆盖替换原文">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="m13 13 6 6M3 20h8m-3-3 3 3-3 3"/></svg>
+              <span>查找与替换</span>
+            </button>
           </div>
           <div class="g-name">查找替换</div>
         </div>
@@ -1215,6 +1206,7 @@
         <p id="text-edit-message" role="status"></p>
         <div><button id="btn-text-edit-mode" type="button">编辑文字</button><button id="btn-text-edit-add" type="button" hidden>添加文字</button><button id="btn-text-edit-original" type="button" title="将当前文档发送到原文编辑器，使用原字体编辑或长文本续页">原文编辑器</button><button id="btn-text-edit-ocr" type="button" hidden>OCR 识别</button></div>
       </div>
+      <div class="reader-workspace">
       <div id="viewport" class="viewport">
         <div id="scroll-list" class="scroll-list" hidden></div>
         <div id="page-wrap" class="page-wrap" hidden>
@@ -1247,6 +1239,71 @@
         <div id="empty-hint" aria-hidden="true"></div>
       </div>
 
+        <section id="find-panel" aria-label="文档查找与替换" hidden>
+          <header>
+            <div class="find-switch">
+              <button id="find-tab" aria-pressed="true">查找</button>
+              <button id="replace-tab" aria-pressed="false">替换</button>
+            </div>
+            <button id="search-close" aria-label="关闭查找" title="关闭查找 (Esc)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
+            </button>
+          </header>
+          <div class="find-fields">
+            <div class="find-row">
+              <div class="find-entry">
+                <input id="search-input" aria-label="查找原文" type="text" placeholder="输入要查找的文字" autocomplete="off" spellcheck="false">
+                <button id="search-clear" aria-label="清空查找" title="清空查找" hidden>×</button>
+              </div>
+              <button id="search-prev" aria-label="上一处" title="上一处 (Shift+Enter)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+              </button>
+              <button id="search-next" aria-label="下一处" title="下一处 (Enter)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+            </div>
+            <div class="find-row">
+              <select id="search-scope" aria-label="查找范围">
+                <option value="all">全文</option>
+                <option value="page">当前页</option>
+                <option value="sel">选中页</option>
+              </select>
+              <select id="hi-mode" aria-label="匹配方式">
+                <option value="any">包含文字</option>
+                <option value="case">区分大小写</option>
+                <option value="word">整词匹配</option>
+                <option value="wordcase">整词 + 大小写</option>
+                <option value="literal">原样匹配（区分大小写）</option>
+              </select>
+              <span id="search-rule" hidden></span>
+            </div>
+            <div id="find-replace" hidden>
+              <div class="find-row">
+                <input id="replace-text" type="text" aria-label="替换为" placeholder="替换为（留空仅覆盖）" autocomplete="off">
+                <button id="btn-replace-one">替换此处</button>
+                <button id="btn-replace-all">全部替换</button>
+              </div>
+              <p>只匹配同一文字块内的原文，区分大小写。覆盖不会删除底层文字，请勿用于脱敏。</p>
+            </div>
+          </div>
+          <div class="find-summary">
+            <span id="search-info" role="status"></span>
+            <button id="search-view" hidden>按页查看</button>
+          </div>
+          <div id="search-results" tabindex="0" aria-label="查找结果"></div>
+          <div class="find-pages" hidden>
+            <button id="search-earlier">上一组</button>
+            <span id="search-range"></span>
+            <button id="search-later">下一组</button>
+          </div>
+          <footer hidden>
+            <button id="sr-select" title="将所有命中页加入左侧选择">选中命中页</button>
+            <button id="sr-copy" title="复制匹配文字和上下文">复制</button>
+            <button id="sr-csv" title="下载包含上下文和正则捕获组的 CSV 文件">导出 CSV</button>
+            <button id="btn-hi-all" title="把所有匹配添加为高亮批注">全部高亮</button>
+          </footer>
+        </section>
+      </div>
       <div class="statusbar reader-bar">
         <div class="reader-paging"><button id="reader-prev" class="mini" aria-label="上一页" title="上一页">‹</button><input id="page-input" type="text" value="1" aria-label="当前页码" title="输入页码并回车，也支持 +3、-2、50% 和 end"/><span class="reader-total">/ <b id="page-total">0</b></span><button id="reader-next" class="mini" aria-label="下一页" title="下一页">›</button></div>
         <div class="reader-zoom"><button class="mini" data-zoom="out" aria-label="缩小" title="缩小">−</button><span id="zoom-label" class="zoom-label" hidden></span><select id="zoom-level" aria-label="缩放比例" title="100% 按标准 PDF 尺寸显示"><option value="current" hidden>100%</option><option value="page">适合整页</option><option value="width">适合宽度</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option><option value="input">输入比例…</option></select><button class="mini" data-zoom="in" aria-label="放大" title="放大">＋</button><button id="btn-fit" class="mini" title="适合页面宽度">宽度</button><button id="btn-fit-page" class="mini" title="显示完整页面">整页</button></div>
@@ -1265,23 +1322,10 @@
           <span id="page-bates" class="page-bates" hidden title="这一页会印的贝茨号（点一下去贝茨设置）"></span>
           <span id="page-diff" class="page-diff" hidden title="点一下跳到下一处差异；悬停看清单；←/→ 逐页、Shift+←/→ 只走变差"></span></div></div></details>
         <div class="sb-right">
-          <input id="search-input" type="text" placeholder="搜索文本…（“短语” · /正则/im）" title="普通词直接搜；“引号”包住是短语精确匹配；/斜杠/ 里是正则，结尾可加 i m s u" />
-          <button class="mini" id="search-prev" title="上一处">↑</button>
-          <button class="mini" id="search-next" title="下一处">↓</button>
-          <span class="search-tools"><button class="mini" id="btn-hi-all" title="把全文所有命中的文字一次性涂上高亮">全高亮</button>
-          <select id="hi-mode" class="rb-select" title="全高亮的匹配方式" style="width:88px;height:22px;font-size:11px">
-            <option value="any">包含即可</option>
-            <option value="case">区分大小写</option>
-            <option value="word">整词匹配</option>
-            <option value="wordcase">整词+大小写</option>
-          </select>
-          <select id="search-scope" class="rb-select" title="搜索范围：全文 / 只搜当前页 / 只搜左侧选中的页" style="width:74px;height:22px;font-size:11px">
-            <option value="all">全文</option>
-            <option value="page">本页</option>
-            <option value="sel">选中页</option>
-          </select><button class="mini lock" id="search-lock" title="锁定：面板一直展开，点别处不会自动收起">锁</button></span>
-          <span id="search-info" class="muted"></span>
-          <div id="search-results" class="search-results" hidden></div>
+          <button id="btn-find" aria-controls="find-panel" aria-expanded="false" aria-label="查找文档" title="查找文档 (Ctrl+F)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            查找 <kbd>Ctrl F</kbd>
+          </button>
         </div>
         <div id="export-bar" class="export-bar" hidden><i></i></div>
       </div>
@@ -1322,6 +1366,7 @@
         <p><kbd>Ctrl</kbd>+<kbd>Z</kbd> 撤销　<kbd>Ctrl</kbd>+<kbd>Y</kbd> 重做</p>
         <p><kbd>Delete</kbd> 删除选中对象　<kbd>Esc</kbd> 取消/关闭</p>
         <p><kbd>Ctrl</kbd>+<kbd>S</kbd> 导出 PDF</p>
+        <p><kbd>Ctrl</kbd>+<kbd>F</kbd> 查找文档　<kbd>F3</kbd> 下一处　<kbd>Shift</kbd>+<kbd>F3</kbd> 上一处</p>
         <p><kbd>Ctrl</kbd>+<kbd>D</kbd> 复制选中对象　<kbd>Ctrl</kbd>+<kbd>K</kbd> 搜索功能</p>
         <p><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> 微调 1pt（按住 <kbd>Shift</kbd> 走 10pt）</p>
         <h4>页面</h4>

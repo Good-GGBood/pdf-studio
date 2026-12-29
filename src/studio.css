@@ -308,3 +308,11 @@ input,textarea { caret-color:var(--blue) }
   #library-controls input { grid-column:1/-1 }
   #desk-saved>div { flex-basis:100% }
 }
+
+#ribbon .rb-body #ocr-out { width:100%; padding:10px; border-radius:8px; background:var(--bg) }
+#ribbon .rb-body #ocr-out textarea { display:block; padding:8px; resize:vertical; border:1px solid var(--line-d); border-radius:6px; font:inherit; line-height:1.65; background:var(--panel); color:var(--text) }
+#ocr-out .ocr-actions { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:9px }
+#ocr-out .ocr-actions span { margin-right:auto; color:var(--text2) }
+#ocr-out .ocr-actions .mini { height:30px; padding:0 8px }
+#ocr-out #ocr-download { color:#fff; background:#2858d8; border:none }
+#ocr-out button:disabled { opacity:.5; cursor:default }

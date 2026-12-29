@@ -60,6 +60,8 @@ export async function textItems(page, viewport) {
     if (!isFinite(h) || h <= 0) continue;
     items.push({
       str: it.str,
+      angle: Math.atan2(tx[1],tx[0]),
+      sourceX: it.transform[4], sourceY: it.transform[5], hasEOL: it.hasEOL,
       left: tx[4],
       top: tx[5] - h,
       width: Math.max(1, it.width * viewport.scale),

@@ -4,6 +4,9 @@ import './navigation.css';
 import './reader.css';
 import './studio.css';
 import './page-manager.css';
+import { initReadAloud } from './read-aloud.js';
+import { initFindPanel } from './find-panel.js';
+import { planSearchEdits } from './search-edits.js';
 import { openPageManager } from './page-manager.js';
 import { movePages, dropPosition, reversePages, turnPages, duplicatePages, materializeOrder,
   pageMapping, remapBookmarks, remapLinks, bookmarkSections, isOriginalLayout } from './page-order.js';
@@ -52,10 +55,6 @@ const S = {
   forms: new Map(),   // source id -> fields and edits; names need only be unique within their PDF
   get formValues() { return this.forms.get(this.formDocId)?.values || Object.create(null); },
   bookmarks: [],       // 自定义书签 { title, page }
-  searchIndex: null,
-  searchHits: [],
-  searchAt: -1,
-  searchOcc: [],
   syncPage: false,
   scroll: false,
   thumbSel: new Set(),  // 缩略图多选（页索引）
@@ -70,10 +69,13 @@ let busy = false;
 let documentRevision = 0;
 let arranging = false;
 const annotationHistory = new Map();
+const pendingSearchUndo = new WeakMap();
 function bindAnnotationHistory(spec) {
   let history = annotationHistory.get(spec.id);
   if (!history) {
-    history = {undo:[],redo:[]};
+    const before = pendingSearchUndo.get(spec);
+    history = {undo:before ? [JSON.stringify(before)] : [],redo:[]};
+    pendingSearchUndo.delete(spec);
   }
   // Only keep undo stacks for a bounded set of recently visited pages.
   annotationHistory.delete(spec.id);
@@ -227,9 +229,6 @@ async function restoreDraft({ meta, docs }) {
   S.viewMode = plan.viewMode;
   S.cur = plan.cur;
   S.restoreScroll = !!plan.scroll;
-  S.searchIndex = null;
-  S.searchHits = [];
-  S.searchAt = -1;
   $('#doc-name').textContent = plan.name;
   document.title = `${plan.name} · PDF Studio`;
   $('#empty-hint').hidden = true;
@@ -310,22 +309,10 @@ $('#btn-draft-clear').addEventListener('click', removeDraft);
 $('#saved-remove').addEventListener('click', removeDraft);
 
 /* ================= 文档 ================= */
-let searchRevision = 0;
 function resetDocumentSearch() {
-  searchRevision++;
-  clearTimeout(searchTimer);
-  S.searchIndex = null;
-  S.searchAt = -1;
-  S.searchHits = [];
-  S.searchOcc = [];
-  S._searchKey = S._searchQ = '';
-  searchHitsByPage.clear();
-  srOpenPages.clear();
+  narration.stop();
   if (thumbFilter === 'hit') thumbFilter = 'all';
-  $('#search-input').value = '';
-  $('#search-info').textContent = '';
-  $('#search-results').hidden = true;
-  $('#search-results').replaceChildren();
+  finder.reset();
 }
 
 function releasePdfCache() {
@@ -419,7 +406,6 @@ async function importFiles(files, append, remember) {
     S.pages = [];
     releasePdfCache();
     S.docs.clear();
-    S.searchIndex = null;
     S.cur = 0;
     S.zoom = 1;
     S.viewMode = 'page';
@@ -485,9 +471,6 @@ async function newDocument() {
   S.zoom = 1;
   S.viewMode = 'page';
   if (S.thumbSel) { S.thumbSel.clear(); paintThumbSel(); }
-  S.searchIndex = null;
-  S.searchHits = [];
-  S.searchAt = -1;
   S.title = '未命名.pdf';
   S.bookmarks = [];
   pageHist.length = 0; histAt = -1;
@@ -596,6 +579,7 @@ async function showPage(i, opts = {}) {
   const revision = documentRevision;
   try {
     S.cur = clamp(i, 0, S.pages.length - 1);
+    if (S.cur !== previousPage) narration.stop();
     if (!opts.noHist && !scrollCtl) pushHist(S.cur);
     if (scrollCtl) scrollCtl.setActive(S.cur, $('#page-wrap'));
     const spec = S.pages[S.cur];
@@ -630,6 +614,7 @@ async function showPage(i, opts = {}) {
     updateChrome();
     markActiveThumb();
     updatePageDpi();
+    if (!pendingPage) finder.rendered();
   } catch (e) { if (revision === documentRevision) fail(e, '页面渲染失败'); } finally {
     busy = false;
     if (pendingPage) {
@@ -668,6 +653,7 @@ async function buildTextLayer(page, base, scale) {
   for (const it of items) {
     const sp = document.createElement('span');
     sp.textContent = it.str;
+    if (it.angle) sp.style.transform = 'rotate(' + it.angle + 'rad)';
     sp.style.left = `${it.left * scale}px`;
     sp.style.top = `${it.top * scale}px`;
     sp.style.height = `${it.height * scale}px`;
@@ -720,6 +706,7 @@ $('#page-rot')?.addEventListener('click', async () => {
   if (!spec) return;
   if (!spec.extraRot) { toast('这一页没有被旋转过'); return; }
   spec.extraRot = 0;
+  resetDocumentSearch();
   saveCurrent();
   markDirty();
   await showPage(S.cur, { noSave: true });
@@ -851,14 +838,7 @@ $('#thumb-list')?.addEventListener('click', (e) => {
   if (hitB) {
     const el = hitB.closest('.thumb');
     const i = el ? +el.dataset.i : -1;
-    const first = S.searchOcc.find((o) => o.page === i);
-    if (first) {
-      S.searchAt = S.searchOcc.indexOf(first);
-      showPage(i);
-      $('#search-info').textContent = `${S.searchAt + 1}/${S.searchOcc.length} 处 · 第 ${i + 1} 页`;
-      highlightSpans(($('#search-input').value || '').trim());
-      toast(`第 ${i + 1} 页：共 ${searchHitsByPage.get(i)} 处匹配，跳到这里是第 ${S.searchAt + 1} 处`);
-    }
+    finder.jumpPage(i);
     e.stopPropagation();
     return;
   }
@@ -1677,6 +1657,7 @@ async function scanLowPages(limit = 80) {
 
 /* 缩略图过滤：只看有批注 / 只看还有未解决的页，长文档找漏掉的批注快很多 */
 let thumbFilter = localStorage.getItem('pdfs_thumb_filter') || 'all';
+if (thumbFilter === 'hit') thumbFilter = 'all';
 let thumbDragFrom = -1;
 function pageAnnotStats(i) {
   const model = i === S.cur && anno ? anno.serialize() : ((S.pages[i] && S.pages[i].model) || []);
@@ -2086,6 +2067,7 @@ function markActiveThumb() {
 }
 
 function paintThumbSel() {
+  finder.selectionChanged();
   $$('#thumb-list .thumb').forEach((el) => {
     const selected = S.thumbSel.has(+el.dataset.i);
     el.classList.toggle('sel', selected);
@@ -3106,20 +3088,7 @@ function showThumbMenu(x, y, idxs) {
   items.push({ text: `去掉这 ${idxs.length} 页的页眉页脚…`, hint: '在白条里填顶部/底部毫米数，用白色盖住边带', run: () => stripHeaderFooter(idxs) });
   items.push({ text: `复制这 ${idxs.length} 页的文字`, hint: '只取文字层，扫描件要先 OCR', run: async () => {
     try {
-      const text = await textOfPages(idxs, txtOpts());
-      if (!text.replace(/===== 第 [0-9]+ 页 =====/g, '').trim()) return toast('这些页没有文字层（扫描件请先 OCR）', 'warn');
-      let ok = false;
-      try { await navigator.clipboard.writeText(text); ok = true; } catch (e1) {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
-        ta.remove();
-      }
-      toast(ok ? `已复制 ${idxs.length} 页的文字（${text.length} 字）` : '复制失败，剪贴板不可用', ok ? 'ok' : 'err');
+      await copyPageText(idxs);
     } catch (e) { fail(e, '复制文字失败'); }
   } });
   items.push({
@@ -3439,20 +3408,38 @@ $('#btn-ocr').addEventListener('click', async () => {
       if (revision === documentRevision) out.textContent = `识别中… ${Math.round(p * 100)}%`;
     });
     if (revision !== documentRevision) return;
-    out.innerHTML = '';
+    const at = S.pages.indexOf(spec);
+    if (at < 0) { out.textContent = '原页面已更改，请重新识别。'; return; }
+    const result = (text || '').trim();
+    out.replaceChildren();
     const ta = document.createElement('textarea');
     ta.setAttribute('aria-label', 'OCR 识别结果');
-    ta.value = text || '（没有识别到文字）';
-    ta.rows = 8;
-    out.appendChild(ta);
-    const copy = document.createElement('button');
-    copy.className = 'mini';
+    ta.value = result;
+    ta.placeholder = '没有识别到文字，请检查语言或图片清晰度。';
+    ta.rows = 7;
+    const tools = document.createElement('div');
+    tools.className = 'ocr-actions';
+    const status = document.createElement('span');
+    const copy = document.createElement('button'), save = document.createElement('button');
+    copy.className = save.className = 'mini';
     copy.textContent = '复制';
+    save.textContent = '下载 TXT';
+    save.id = 'ocr-download';
+    const name = baseName(currentName(), '-OCR-p' + (at + 1) + '.txt');
+    const sync = () => {
+      const count = Array.from(ta.value.trim()).length;
+      status.textContent = '识别第 ' + (at + 1) + ' 页 · ' + count + ' 字';
+      copy.disabled = save.disabled = !count;
+    };
+    ta.oninput = sync;
+    sync();
     copy.onclick = async () => {
       try { await navigator.clipboard.writeText(ta.value); toast('已复制'); }
       catch { ta.focus(); ta.select(); toast('已选中识别结果，请手动复制。'); }
     };
-    out.appendChild(copy);
+    save.onclick = () => download(new Blob(['\ufeff', ta.value], { type:'text/plain;charset=utf-8' }), name);
+    tools.append(status, copy, save);
+    out.append(ta, tools);
   } catch (e) {
     console.error(e);
     if (revision === documentRevision) out.textContent = '识别失败，请检查站点的 OCR 资源后重试：' + e.message;
@@ -3976,558 +3963,61 @@ $('#btn-png').addEventListener('click', async () => {
 });
 
 /* ================= 搜索 ================= */
-async function ensureSearchIndex() {
-  if (S.searchIndex) return S.searchIndex;
-  const revision = searchRevision;
-  const idx = [];
-  for (let i = 0; i < S.pages.length; i++) {
-    if (revision !== searchRevision) return [];
-    const spec = S.pages[i];
-    try {
-      const doc = await getPdf(spec.docId);
-      const page = await doc.getPage(spec.index + 1);
-      const c = await page.getTextContent();
-      const its = c.items.filter((x) => x.str && x.str.trim());
-      const segs = its.map((x) => x.str);
-      /* 段与段之间怎么接：换行插 \n；同一行里留了明显空隙（> 1/4 字高）就补一个空格，
-         否则「Signed by」和「Zhang San」会粘成「Signed byZhang San」，人按原样搜就搜不到 */
-      const pos = its.map((x) => {
-        const t = x.transform || [1, 0, 0, 1, 0, 0];
-        return { x: t[4], y: t[5], w: x.width || 0, h: Math.abs(t[3]) || x.height || 10 };
-      });
-      let text = '';
-      const starts = [];
-      for (let k = 0; k < segs.length; k++) {
-        if (k > 0) {
-          const pv = pos[k - 1];
-          const cu = pos[k];
-          if (Math.abs(cu.y - pv.y) > 2) text += String.fromCharCode(10);
-          else if (cu.x - (pv.x + pv.w) > Math.max(1, pv.h * 0.25)) text += ' ';
-        }
-        starts.push(text.length);
-        text += segs[k];
-      }
-      idx.push({ i, text, segs, starts });
-    } catch {
-      idx.push({ i, text: '', segs: [], starts: [] });
-    }
-  }
-  if (revision !== searchRevision) return [];
-  S.searchIndex = idx;
-  return idx;
-}
-
 const escHtml = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-/* 搜索匹配口径：和「全高亮」共用 #hi-mode（包含即可 / 区分大小写 / 整词 / 整词+大小写） */
-/* 用双引号（中英文都行）包起来就是短语精确匹配：不拆词、不受“整词”影响，中间的空格宽容忍多个 */
-function parseSearchQuery(q) {
-  const t = String(q || '').trim();
-  const m = /^"([\s\S]+)"$/.exec(t) || /^“([\s\S]+)”$/.exec(t);
-  if (m) return { text: m[1], phrase: true, re: false };
-  /* 斜杠包起来就当正则看：/\d{3}-\d{4}/ */
-  /* 斜杠包起来当正则：/\d{3}-\d{4}/，结尾可以带 i m s u 旗标 */
-  if (t.length > 2 && t.charAt(0) === '/') {
-    const close = t.lastIndexOf('/');
-    if (close > 1) {
-      const body = t.slice(1, close);
-      const fl = t.slice(close + 1);
-      if (/^[gimsu]*$/.test(fl)) return { text: body, phrase: false, re: true, flags: fl };
-      return { text: t, phrase: false, re: false, badFlag: fl };
-    }
-  }
-  return { text: t, phrase: false, re: false };
-}
-function searchRe(q, global) {
-  const mode = document.querySelector('#hi-mode')?.value || 'any';
-  const pq = parseSearchQuery(q);
-  /* 写了 /…/ 就完全按正则语义来（区分大小写，除非自己带 i）；
-     普通文字/短语才跟「匹配方式」走。非全局调用必须去掉 g，否则 lastIndex 会漏判 */
-  const ownRaw = pq.re ? (pq.flags || '') : (mode.includes('case') ? '' : 'i');
-  const own = global ? ownRaw : ownRaw.replace(/g/g, '');
-  const flags = (global && !own.includes('g') ? 'g' : '') + own;
-  if (pq.re) {
-    /* 正则写错了就退回普通文字搜，不让整个搜索挂掉 */
-    try { return new RegExp(pq.text, flags); } catch { /* fallthrough */ }
-  }
-  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const body = pq.phrase ? esc(pq.text).replace(/\s+/g, '\\s+') : esc(pq.text);
-  const core = (!pq.phrase && mode.includes('word')) ? `(?<![\\w])${body}(?![\\w])` : body;
-  return new RegExp(core, flags);
-}
-
-/* 正则写错时给出具体错在哪，别让人对着「没找到」猜 */
-function reError(q) {
-  const pq = parseSearchQuery(q);
-  if (pq.badFlag) return `结尾的旗标「${pq.badFlag}」不认识，只能是 i m s u g`;
-  if (!pq.re) return '';
-  try { new RegExp(pq.text, pq.flags || ''); return ''; } catch (e) { return e && e.message ? e.message : '不是合法正则'; }
-}
-
-/* 全局字符位置落在第几段（starts 是每段在整页文本里的起点） */
-function segOfAt(p, pos) {
-  const st = p.starts || [];
-  if (!st.length) return -1;
-  if (pos <= 0) return 0;
-  let lo = 0;
-  let hi = st.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (st[mid] <= pos) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo;
-}
-
-/* 全文档搜索：每一处命中的页码 + 上下文，点条目直接跳过去 */
-function collectOccurrences(idx, q) {
-  const out = [];
-  const re = searchRe(q, true);
-  for (const p of idx) {
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(p.text)) && out.length < 200) {
-      const at = m.index;
-      /* 找出这一处落在页内哪几个文字块：跳过去滚到首块，高亮时整段都点亮 */
-      const seg = segOfAt(p, at);
-      const segEnd = segOfAt(p, at + Math.max(0, m[0].length - 1));
-      const gs = m.length > 1 ? m.slice(1).map((x) => (x == null ? '' : String(x))) : null;
-      out.push({ page: p.i, seg, segEnd, at, len: m[0].length, hit: m[0], groups: gs, snippet: p.text.slice(Math.max(0, at - 16), at + m[0].length + 16) });
-      if (!m[0].length) re.lastIndex++;
-    }
-  }
-  return out;
-}
-
-let srOpenPages = new Set();
-/* 搜索框空着且面板打开时，列最近搜过的词，点一下直接再搜 */
-function renderRecentSearches() {
-  const box = $('#search-results');
-  if (!box) return;
-  if (!searchHist.length) { box.hidden = true; box.innerHTML = ''; return; }
-  box.innerHTML = '<div class="sr-head">最近搜过的词（点一下重搜）</div>';
-  for (const w of searchHist.slice(0, 8)) {
-    const b = document.createElement('button');
-    b.className = 'sr-item';
-    b.innerHTML = `<i>↺</i>${escHtml(w)}`;
-    b.onclick = () => {
-      const inp = $('#search-input');
-      inp.value = w;
-      inp.dispatchEvent(new Event('input', { bubbles: true }));
-      inp.focus();
-    };
-    box.appendChild(b);
-  }
-  box.hidden = false;
-}
-function renderSearchList(q) {
-  const box = $('#search-results');
-  box.innerHTML = '';
-  if (!S.searchOcc.length) {
-    const rerr = reError(q);
-    box.innerHTML = rerr
-      ? '<div class="sr-empty">搜索条件有问题：' + escHtml(rerr) + ' <br />按「' + escHtml(parseSearchQuery(q).text) + '」也没找到</div>'
-      : '<div class="sr-empty">没有找到「' + escHtml(q) + '」</div>';
-    box.hidden = false;
-    return;
-  }
-  const head = document.createElement('div');
-  head.className = 'sr-head';
-  const pq0 = parseSearchQuery(q);
-  const gN = (() => { try { return new RegExp(`${pq0.text}|`).exec('').length - 1; } catch { return 0; } })();
-  const modeTxt = pq0.re ? ` · 正则匹配${pq0.flags ? ' /' + pq0.flags : ''}${gN ? `（${gN} 个捕获组）` : ''}`
-    : pq0.phrase ? ' · 短语精确匹配'
-    : ({ any: '', case: ' · 区分大小写', word: ' · 整词', wordcase: ' · 整词+大小写' }[document.querySelector('#hi-mode')?.value || 'any'] || '');
-  head.textContent = `共 ${S.searchOcc.length} 处 · 分布在 ${S.searchHits.length} 页${modeTxt}${searchScopeTxt()}${S.searchOcc.length >= 200 ? '（只列前 200 处）' : ''}`;
-  box.appendChild(head);
-  /* 按页分组：默认只展开当前页那组，其它页收起成一行页头 */
-  const groups = new Map();
-  S.searchOcc.forEach((o, k) => {
-    if (!groups.has(o.page)) groups.set(o.page, []);
-    groups.get(o.page).push({ o, k });
-  });
-  for (const [pg, list] of groups) {
-    const open = srOpenPages.has(pg);
-    const gh = document.createElement('button');
-    gh.className = 'sr-ghead' + (open ? '' : ' closed');
-    gh.innerHTML = `<b>第 ${pg + 1} 页</b><span>${list.length} 处</span><em>${open ? '收起' : '展开'}</em>`;
-    gh.onclick = () => {
-      if (srOpenPages.has(pg)) srOpenPages.delete(pg);
-      else srOpenPages.add(pg);
-      renderSearchList(q);
-    };
-    box.appendChild(gh);
-    if (!open) continue;
-    for (const { o, k } of list) {
-      const btn = document.createElement('button');
-      btn.className = 'sr-item';
-      btn.dataset.k = String(k);
-      if (S.searchAt === k) btn.classList.add('cur');
-      const hl = escHtml(o.hit || q);
-      const cross = o.segEnd != null && o.segEnd > o.seg;
-      const gTxt = (o.groups && o.groups.some((g) => g))
-        ? o.groups.map((g, gi) => (g ? `<em class="sr-g">$${gi + 1}=${escHtml(g)}</em>` : '')).join('')
-        : '';
-      const cTxt = cross ? `<em class="sr-g sr-x" title="这处命中横跨 ${o.segEnd - o.seg + 1} 个文字块">跨 ${o.segEnd - o.seg + 1} 块</em>` : '';
-      btn.innerHTML = `<i>${k + 1}. 第 ${o.page + 1} 页</i>${hl ? escHtml(o.snippet).split(hl).join('<b>' + hl + '</b>') : escHtml(o.snippet)}${cTxt}${gTxt}`;
-      btn.onclick = async () => {
-        box.hidden = true;
-        const kk = S.searchOcc.indexOf(o);
-        if (kk >= 0) S.searchAt = kk;
-        $('#search-info').textContent = kk >= 0 ? `${kk + 1}/${S.searchOcc.length} 处` : `${S.searchHits.length} 页`;
-        if (o.page !== S.cur) await showPage(o.page);
-        highlightSpans(q);
-        scrollToHit(o);
-      };
-      box.appendChild(btn);
-    }
-  }
-  const foot = document.createElement('div');
-  foot.className = 'sr-foot';
-  const cbtn = document.createElement('button');
-  cbtn.className = 'mini';
-  cbtn.id = 'sr-copy';
-  cbtn.textContent = `复制全部 ${S.searchOcc.length} 处命中`;
-  cbtn.title = '按「第 N 页：上下文」逐行复制到剪贴板';
-  cbtn.onclick = async () => {
-    const lines = [`共 ${S.searchOcc.length} 处 · 分布在 ${S.searchHits.length} 页（关键词「${q}」）`];
-    S.searchOcc.forEach((o, k) => {
-      const gs = o.groups && o.groups.some((g) => g)
-        ? '  〔' + o.groups.map((g, gi) => `$${gi + 1}=${g === '' ? '（空）' : g}`).join(' ') + '〕'
-        : '';
-      lines.push(`  ${k + 1}. 第 ${o.page + 1} 页：${o.snippet.replace(/\s+/g, ' ').trim()}${gs}`);
-    });
-    const txt = lines.join(String.fromCharCode(10));
-    try { await navigator.clipboard.writeText(txt); toast(`已复制 ${S.searchOcc.length} 处命中`, 'ok'); }
-    catch {
-      const ta = document.createElement('textarea');
-      ta.value = txt;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-      toast(`已复制 ${S.searchOcc.length} 处命中`, 'ok');
-    }
-  };
-  foot.appendChild(cbtn);
-  /* 把命中页一键勾进缩略图选中，接着就能右键批量处理 */
-  const sbtn = document.createElement('button');
-  sbtn.className = 'mini';
-  sbtn.id = 'sr-select';
-  sbtn.textContent = `选中这 ${S.searchHits.length} 页`;
-  sbtn.title = '把有命中的页追加进缩略图选中（原有选中保留），可直接右键批量处理';
-  sbtn.onclick = () => {
-    const before = (S.thumbSel && S.thumbSel.size) || 0;
-    const set = new Set(S.thumbSel || []);
-    let added = 0;
-    for (const i of S.searchHits) { if (!set.has(i)) { set.add(i); added++; } }
-    S.thumbSel = set;
-    paintThumbSel();
-    toast(before ? `已选中 ${set.size} 页（新增 ${added} 页）` : `已选中 ${set.size} 个命中页，可右键批量处理`, 'ok');
-  };
-  foot.appendChild(sbtn);
-  box.appendChild(foot);
-  box.hidden = false;
-}
-
-let searchScope = (() => { try { return localStorage.getItem('pdfs_search_scope') || 'all'; } catch { return 'all'; } })();
-function searchScopeIdx(idx) {
-  if (searchScope === 'page') return idx.filter((p) => p.i === S.cur);
-  if (searchScope === 'sel') {
-    const set = (S.thumbSel && S.thumbSel.size) ? S.thumbSel : new Set([S.cur]);
-    return idx.filter((p) => set.has(p.i));
-  }
-  return idx;
-}
-function highlightScopeIdx() {
-  const all = S.pages.map((_, i) => i);
-  if (searchScope === 'page') return [S.cur];
-  if (searchScope === 'sel') {
-    const set = (S.thumbSel && S.thumbSel.size) ? S.thumbSel : new Set([S.cur]);
-    return [...set].sort((a, b) => a - b);
-  }
-  return all;
-}
-function searchScopeTxt() {
-  if (searchScope === 'page') return ` \u00b7 \u4ec5\u7b2c ${S.cur + 1} \u9875`;
-  if (searchScope === 'sel') {
-    const n = (S.thumbSel && S.thumbSel.size) || 1;
-    return ` \u00b7 \u9009\u4e2d ${n} \u9875`;
-  }
-  return '';
-}
-async function runSearch(step) {
-  const q = $('#search-input').value.trim();
-  if (!q) {
-    $('#search-info').textContent = '';
-    highlightSpans('');
-    S.searchOcc = [];
-    $('#search-results').hidden = true;
-    $('#search-results').innerHTML = '';
-    return;
-  }
-  const selKey = searchScope === 'sel' ? [...((S.thumbSel && S.thumbSel.size) ? S.thumbSel : [S.cur])].sort((a, b) => a - b).join(',') : '';
-  const qk = `${q}|${searchScope}|${searchScope === 'page' ? S.cur : ''}|${selKey}`;
-  if (!S.searchHits.length || S._searchKey !== qk) {
-    const revision = searchRevision;
-    const idx = searchScopeIdx(await ensureSearchIndex());
-    if (revision !== searchRevision || $('#search-input').value.trim() !== q) return;
-    S._searchKey = qk;
-    S._searchQ = q;
-    const one = searchRe(q, false);
-    S.searchHits = idx.filter((p) => one.test(p.text)).map((p) => p.i);
-    S.searchOcc = collectOccurrences(idx, q);
-    srOpenPages = new Set();
-    if (S.searchOcc.length) {
-      const first = S.searchOcc.find((o) => o.page === S.cur) || S.searchOcc[0];
-      srOpenPages.add(first.page);
-    }
-    S.searchAt = -1;
-    searchHitsByPage = new Map();
-    for (const o of S.searchOcc) searchHitsByPage.set(o.page, (searchHitsByPage.get(o.page) || 0) + 1);
-    refreshBadges();
-    renderSearchList(q);
-  }
-  if (!S.searchHits.length) {
-    $('#search-info').textContent = '无结果';
-    highlightSpans('');
-    if (searchHitsByPage.size) { searchHitsByPage = new Map(); refreshBadges(); }
-    return;
-  }
-  /* 以「处」为单位跳（同一页多处也能逐处走） */
-  const occ = S.searchOcc.length;
-  S.searchAt = occ
-    ? (S.searchAt + (step || 1) + occ) % occ
-    : (S.searchAt + (step || 1) + S.searchHits.length) % S.searchHits.length;
-  const target = occ ? S.searchOcc[S.searchAt].page : S.searchHits[S.searchAt];
-  $('#search-info').textContent = occ
-    ? `${S.searchAt + 1}/${occ} 处 · 第 ${S.searchOcc[S.searchAt].page + 1} 页`
-    : `${S.searchAt + 1}/${S.searchHits.length} 页`;
-  if (target !== S.cur) await showPage(target);
-  highlightSpans(q);
-  scrollToHit(occ ? S.searchOcc[S.searchAt] : null);
-  if (occ && !$('#search-results').hidden && !srOpenPages.has(S.searchOcc[S.searchAt].page)) {
-    srOpenPages.add(S.searchOcc[S.searchAt].page);
-    renderSearchList(q);
-  }
-  $$('#search-results .sr-item').forEach((b) => b.classList.toggle('cur', !!occ && Number(b.dataset.k) === S.searchAt));
-  if (occ && !$('#search-results').hidden) {
-    const at = $('#search-results .sr-item.cur');
-    if (at && at.scrollIntoView) at.scrollIntoView({ block: 'nearest' });
-  }
-}
-
-/* 把视图滚到当前命中那一行（文字层 span 与 segs 一一对应） */
-function scrollToHit(o) {
-  if (!o || o.page !== S.cur) return;
-  const spans = $$('#text-layer span');
-  const sp = o.seg >= 0 ? spans[o.seg] : null;
-  if (!sp) return;
-  sp.classList.add('hit-cur');
-  setTimeout(() => sp.classList.remove('hit-cur'), 1600);
-  try { sp.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' }); } catch { sp.scrollIntoView(); }
-}
-
-function highlightSpans(q) {
-  const re = q ? searchRe(q, false) : null;
-  const spans = $$('#text-layer span');
-  const cover = new Set();
-  if (re) {
-    for (const o of S.searchOcc || []) {
-      if (o.page !== S.cur) continue;
-      for (let k = o.seg; k <= (o.segEnd == null ? o.seg : o.segEnd); k++) if (k >= 0) cover.add(k);
-    }
-  }
-  spans.forEach((sp, k) => {
-    sp.classList.toggle('hit', !!re && (re.test(sp.textContent) || cover.has(k)));
-  });
-}
-
-/* 把全文所有命中的文字一次性涂成高亮（不会覆盖原文字，是矢量高亮条） */
-async function highlightAllMatches() {
-  if (!needDoc()) return;
-  const q = ($('#search-input').value || '').trim();
-  if (!q) return toast('先在搜索框里写要涂高亮的文字', 'err');
+// Only registered matches can become permanent annotations. Keep the
+// thumbnail selection and page-specific undo stacks intact across a batch.
+function applySearchEdits(rows, byPage, replacement) {
+  if (arranging || opening || busy || anno.busy) throw new Error('文档正在更新，请稍后重试。');
   saveCurrent();
-  let added = 0;
-  const hitPages = [];
-  let occCount = 0;
-  try {
-    const re = searchRe(q, false);
-    const hit = (str) => re.test(str);
-    let dup = 0;
-    const targets = highlightScopeIdx();
-    for (const i of targets) {
-      const spec = S.pages[i];
-      const doc = await getPdf(spec.docId);
-      const page = await doc.getPage(spec.index + 1);
-      const base = page.getViewport({ scale: 1, rotation: normRot(page.rotate + (spec.extraRot || 0)) });
-      const items = await V.textItems(page, base);
-      /* 按字符位置换算成每一段里的那截，跨块命中会被拆成两截分别涂，视觉上连成一条 */
-      const pg = (S.searchIndex || []).find((x) => x.i === i);
-      const segs = items.map((it) => it.str || '');
-      const occs = (S.searchOcc || []).filter((o) => o.page === i && o.at != null);
-      const spans = [];
-      if (pg && pg.starts && pg.segs && pg.segs.length === segs.length) {
-        for (const o of occs) {
-          for (let k = o.seg; k <= (o.segEnd == null ? o.seg : o.segEnd); k++) {
-            const st = pg.starts[k];
-            const segLen = pg.segs[k].length;
-            const sOff = Math.max(o.at, st) - st;
-            const eOff = Math.min(o.at + o.len, st + segLen) - st;
-            if (eOff <= sOff) continue;
-            const it = items[k];
-            if (!it) continue;
-            const per = it.width / Math.max(1, segLen);
-            spans.push({ x0: it.left + sOff * per, x1: it.left + eOff * per, y: it.top + it.height * 0.55, h: it.height });
-          }
-        }
-      }
-      if (!spans.length) {
-        /* 索引对不上（比如页面被换过）就退回按整段涂 */
-        for (const it of items.filter((x) => hit(x.str))) {
-          spans.push({ x0: it.left, x1: it.left + it.width, y: it.top + it.height * 0.55, h: it.height });
-        }
-      }
-      if (!spans.length) continue;
-      occCount += occs.length || 1;
-      const model = (spec.model = spec.model || []);
-      for (const sp of spans) {
-        if (model.some((m) => m.type === 'highlight' && m.points && m.points[0] && Math.abs(m.points[0].x - sp.x0) < 0.6 && Math.abs(m.points[0].y - sp.y) < 0.6)) { dup++; continue; }
-        model.push({
-          type: 'highlight',
-          points: [{ x: sp.x0, y: sp.y }, { x: sp.x1, y: sp.y }],
-          color: '#ffd54f',
-          width: Math.max(6, sp.h * 0.95),
-          opacity: 0.35
-        });
-        added++;
-      }
-      hitPages.push(i);
+  const { staged, changed } = planSearchEdits(rows, byPage, S.pages, replacement);
+  if (!changed) return 0;
+  for (const [i, { before, additions }] of staged) {
+    if (!additions.length) continue;
+    const spec = S.pages[i];
+    const history = annotationHistory.get(spec.id);
+    if (history) {
+      history.undo.push(JSON.stringify(before));
+      if (history.undo.length > 80) history.undo.shift();
+      history.redo.length = 0;
+    } else {
+      // Unvisited pages don't have an undo stack yet. Retain only their
+      // latest pre-batch state until they are first opened.
+      pendingSearchUndo.set(spec, before);
     }
-    if (!added) return toast(dup ? `这 ${dup} 处已经涂过了` : `没有找到「${q}」`, dup ? 'ok' : 'err');
-    anno.load(S.pages[S.cur].model || []);
-    renderThumbs();
-    markDirty();
-    const scopeTag = searchScope === 'all' ? '' : `（只处理${searchScope === 'page' ? '当前页' : '选中的 ' + targets.length + ' 页'}）`;
-    const split = added > occCount ? `（跨块的命中拆成 ${added} 条）` : '';
-    toast(`已在 ${hitPages.length} 页涂了 ${occCount} 处高亮${split}${scopeTag}${dup ? `，${dup} 处本来就有` : ''}`, 'ok');
-  } catch (e) { fail(e, '批量高亮失败'); }
-}
-$('#btn-hi-all').addEventListener('click', highlightAllMatches);
-
-let searchTimer = 0;
-let searchHist = (() => { try { return JSON.parse(localStorage.getItem('pdfs_search_hist') || '[]').filter((x) => typeof x === 'string'); } catch { return []; } })();
-let searchHistAt = -1;   // -1 表示没在翻历史
-
-$('#search-input').addEventListener('input', () => {
-  clearTimeout(searchTimer);
-  searchHistAt = -1;
-  if (!($('#search-input').value || '').trim()) {
-    /* 清空搜索框：撤掉文字高亮与缩略图上的命中角标 */
-    S.searchHits = []; S.searchOcc = []; S.searchAt = -1;
-    srOpenPages = new Set();
-    $('#search-info').textContent = '';
-    highlightSpans('');
-    if (searchHitsByPage.size) { searchHitsByPage = new Map(); refreshBadges(); }
-    renderRecentSearches();
-    return;
+    spec.model = before.concat(additions);
   }
-  searchTimer = setTimeout(() => { S.searchHits = []; S.searchAt = -1; runSearch(1); }, 350);
-});
-/* 搜过的词记下来，↑/↓ 在输入框里翻（最多 20 条，去重） */
-function rememberSearch(q) {
-  q = (q || '').trim();
-  if (!q) return;
-  searchHist = [q, ...searchHist.filter((x) => x !== q)].slice(0, 20);
-  try { localStorage.setItem('pdfs_search_hist', JSON.stringify(searchHist)); } catch { /* 忽略 */ }
-}
-$('#search-input').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    rememberSearch($('#search-input').value);
-    runSearch(e.shiftKey ? -1 : 1);
-    return;
+  if (staged.get(S.cur)?.additions.length) anno.load(S.pages[S.cur].model);
+  for (const el of $$('#thumb-list .thumb')) {
+    if (staged.get(+el.dataset.i)?.additions.length) requestThumb(el, true);
   }
-  if (e.key === 'ArrowUp' && searchHist.length) {
-    e.preventDefault();
-    searchHistAt = Math.min(searchHistAt + 1, searchHist.length - 1);
-    $('#search-input').value = searchHist[searchHistAt];
-    S.searchHits = []; S.searchAt = -1;
-    runSearch(0);
-    return;
-  }
-  if (e.key === 'ArrowDown' && searchHistAt >= 0) {
-    e.preventDefault();
-    searchHistAt -= 1;
-    $('#search-input').value = searchHistAt < 0 ? '' : searchHist[searchHistAt];
-    S.searchHits = []; S.searchAt = -1;
-    runSearch(0);
-    return;
-  }
-  if (e.key === 'Escape') { $('#search-results').hidden = true; }
-});
-document.addEventListener('click', (e) => {
-  const box = $('#search-results');
-  if (!box || box.hidden) return;
-  if (box.contains(e.target) || e.target === $('#search-input')) return;
-  box.hidden = true;
-});
-$('#search-next').addEventListener('click', () => runSearch(1));
-$('#search-prev').addEventListener('click', () => runSearch(-1));
-/* 搜索区收纳：平时只留输入框，聚焦或用着的时候才展开 */
-const sbRight = document.querySelector('.sb-right');
-function searchOpen(on) { if (sbRight) sbRight.classList.toggle('open', on); }
-$('#search-input').addEventListener('focus', () => {
-  searchOpen(true);
-  if (!($('#search-input').value || '').trim()) renderRecentSearches();
-});
-$('#search-input').addEventListener('blur', () => {
-  setTimeout(() => {
-    if (!sbRight) return;
-    if (sbRight.contains(document.activeElement)) return;
-    if (searchLock) return;
-    if (($('#search-input').value || '').trim()) return;
-    searchOpen(false);
-  }, 140);
-});
-const scopeSel = $('#search-scope');
-if (scopeSel) {
-  scopeSel.value = searchScope;
-  if (searchScope !== 'all') searchOpen(true);
-  scopeSel.addEventListener('change', () => {
-    searchScope = scopeSel.value;
-    try { localStorage.setItem('pdfs_search_scope', searchScope); } catch { /* 忽略 */ }
-    if (searchScope === 'sel' && !(S.thumbSel && S.thumbSel.size)) toast('左侧没选页，先只搜当前页', 'ok');
-    if (!($('#search-input').value || '').trim()) return;
-    S.searchHits = []; S.searchAt = -1;
-    runSearch(0);
-  });
-}
-/* 锁定：勾上之后面板常开，点别处也不收起 */
-let searchLock = (() => { try { return localStorage.getItem('pdfs_search_lock') === '1'; } catch { return false; } })();
-const lockBtn = $('#search-lock');
-function paintSearchLock() {
-  if (!lockBtn) return;
-  lockBtn.classList.toggle('active', searchLock);
-  lockBtn.title = searchLock ? '已锁定：面板常开（点一下解锁）' : '锁定：面板一直展开，点别处不会自动收起';
-}
-if (lockBtn) {
-  paintSearchLock();
-  if (searchLock) searchOpen(true);
-  lockBtn.addEventListener('click', () => {
-    searchLock = !searchLock;
-    try { localStorage.setItem('pdfs_search_lock', searchLock ? '1' : '0'); } catch { /* 忽略 */ }
-    paintSearchLock();
-    searchOpen(searchLock || !!($('#search-input').value || '').trim() || searchScope !== 'all');
-    toast(searchLock ? '搜索面板已锁定，点别处也不会收起' : '已解锁，搜索框空着失焦就收起');
-  });
+  refreshBadges();
+  markDirty();
+  return changed;
 }
 
-$('#hi-mode').addEventListener('change', () => {
-  if (!($('#search-input').value || '').trim()) return;
-  S.searchHits = []; S.searchAt = -1;
-  runSearch(0);
+const finder = initFindPanel({
+  state:S, render:showPage, fileName:currentName,
+  ready:() => waitForPageRender(documentRevision),
+  async read(spec) {
+    const doc = await getPdf(spec.docId);
+    const page = await doc.getPage(spec.index + 1);
+    return V.textItems(page, page.getViewport({ scale:1, rotation:normRot(page.rotate + spec.extraRot) }));
+  },
+  restorePages() {
+    if (thumbFilter === 'hit') { thumbFilter = 'all'; applyThumbFilter(); }
+  },
+  badges(groups) {
+    searchHitsByPage.clear();
+    for (const [page, group] of groups) searchHitsByPage.set(page, group.rows.length);
+    refreshBadges();
+  },
+  selectPages(pages) {
+    for (const page of pages) S.thumbSel.add(page);
+    paintThumbSel();
+    $('#btn-thumbs').click();
+  },
+  apply:applySearchEdits
 });
 
 anno.onFieldEdit = async (name) => {
@@ -5907,9 +5397,9 @@ function syncIwmImg() {
 
 $('#thumb-filter')?.addEventListener('change', (e) => {
   thumbFilter = e.target.value;
-  localStorage.setItem('pdfs_thumb_filter', thumbFilter);
+  localStorage.setItem('pdfs_thumb_filter', thumbFilter === 'hit' ? 'all' : thumbFilter);
   const n = applyThumbFilter();
-  toast(thumbFilter === 'all' ? '显示全部页' : `只看${thumbFilter === 'annot' ? '有批注' : '未解决'}的页：${n} 页`, 'ok');
+  toast(thumbFilter === 'all' ? '显示全部页' : e.target.selectedOptions[0].textContent + '：' + n + ' 页', 'ok');
   /* 当前页被过滤掉时，自动跳到第一个命中的页，免得右侧还是看不见的那页 */
   if (thumbFilter !== 'all' && n > 0) {
     const vis = $$('#thumb-list .thumb').findIndex((t) => !t.classList.contains('hidden'));
@@ -5996,9 +5486,6 @@ async function setDocument(bytes, name) {
   S.zoom = 1;
   S.viewMode = 'page';
   if (S.thumbSel) { S.thumbSel.clear(); paintThumbSel(); }
-  S.searchIndex = null;
-  S.searchHits = [];
-  S.searchAt = -1;
   lowPageSet.clear();
   diffMarks.clear();
   diffWhy.clear();
@@ -6129,6 +5616,7 @@ async function stripHeaderFooter(idxs) {
       const id = `d${++docSeq}`;
       S.docs.set(id, { bytes: nb, name: `${baseName(name, '')}-p${at + 1}.pdf` });
       S.pdfs.delete(id);
+      resetDocumentSearch();
       S.pages[at] = { ...sp, docId: id, index: 0 };
       pageSizeCache.clear();
       done++;
@@ -6395,10 +5883,13 @@ async function textOfPages(idxs, opts = {}) {
   const wantTables = opts.tables !== false;
   const maxPad = Number.isFinite(opts.maxPad) ? opts.maxPad : 8;
   const order = idxs || S.pages.map((_, i) => i);
+  const revision = documentRevision;
+  const sources = order.map(i => S.pages[i]);
   const parts = [];
-  for (const i of order) {
-    const spec = S.pages[i];
-    if (!spec) continue;
+  let hasText = false;
+  for (const [n, i] of order.entries()) {
+    const spec = sources[n];
+    if (!spec || spec !== S.pages[i] || revision !== documentRevision) throw new Error('页面已更改，文字提取已取消。');
     const pdf = await getPdf(spec.docId);
     const page = await pdf.getPage(spec.index + 1);
     const base = page.getViewport({ scale: 1, rotation: normRot(page.rotate + (spec.extraRot || 0)) });
@@ -6419,21 +5910,32 @@ async function textOfPages(idxs, opts = {}) {
       rows.push({ x0: ln.x0, text: ln.text, size: ln.size });
     }
     const out = indentText(rows, maxPad);
+    if (out.some(s => s.trim())) hasText = true;
     parts.push(withHead ? `===== 第 ${i + 1} 页 =====\n${out.join('\n')}` : out.join('\n'));
   }
-  return parts.join('\n\n');
+  if (revision !== documentRevision || order.some((i,n) => S.pages[i] !== sources[n])) {
+    throw new Error('页面已更改，文字提取已取消。');
+  }
+  return hasText ? parts.join('\n\n') : '';
+}
+
+function textRange() {
+  const { text, idxs, error } = rangeErrorOf('#txt-range', S.pages.length);
+  if (error) throw new Error(error + '，请修正提取范围。');
+  if (!idxs.length) throw new Error('范围里没有可提取的页。');
+  return { text, idxs };
 }
 
 $('#btn-txt').addEventListener('click', async () => {
   if (!needDoc()) return;
   try {
-    const rngRaw = ($('#txt-range')?.value || '').trim();
-    const rngIdx = rngRaw ? parseRangeEx(rngRaw, S.pages.length).idxs : null;
-    if (rngIdx && !rngIdx.length) return toast(`范围「${rngRaw}」里没有可提取的页`, 'warn');
-    const text = await textOfPages(rngIdx, txtOpts());
-    download(new Blob([text], { type: 'text/plain;charset=utf-8' }), baseName(currentName(), rngRaw ? `-文字-${rngRaw.replace(/[^\w-]+/g, '_')}.txt` : '.txt'));
-    toast(rngIdx ? `已导出 ${rngIdx.length} 页的文字（范围 ${rngRaw}）` : '已导出文字（扫描件请先用 OCR）', 'ok');
-  } catch (e) { fail(e); }
+    const { text:range, idxs } = textRange();
+    const text = await textOfPages(idxs, txtOpts());
+    if (!text) return toast('这些页没有文字层，请先使用 OCR。', 'warn');
+    const name = baseName(currentName(), range ? '-文字-' + range.replace(/[^\w-]+/g, '_') + '.txt' : '.txt');
+    download(new Blob(['\ufeff', text], { type:'text/plain;charset=utf-8' }), name);
+    toast('已导出 ' + idxs.length + ' 页的文字。', 'ok');
+  } catch (e) { fail(e, '文字提取失败'); }
 });
 
 /* 从渲染好的页面上量一段文字的主色：只取最暗的那一批像素，抗锯齿的边缘像素会把颜色冲淡 */
@@ -6767,24 +6269,25 @@ $('#btn-xlsx').addEventListener('click', async () => {
 });
 
 /* ---------- 文档属性 ---------- */
+async function copyPageText(idxs) {
+  const text = await textOfPages(idxs, txtOpts());
+  if (!text) return toast('这些页没有文字层，请先使用 OCR。', 'warn');
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch {} finally { ta.remove(); }
+  }
+  toast(ok ? '已复制 ' + idxs.length + ' 页的文字（' + text.length + ' 字）' : '复制失败，请用「提取文字」导出 TXT', ok ? 'ok' : 'err');
+}
+
 $('#btn-copytext').addEventListener('click', async () => {
   if (!needDoc()) return;
-  try {
-    const text = await textOfPages(null, txtOpts());
-    if (!text.replace(/===== 第 [0-9]+ 页 =====/g, '').trim()) { toast('这份 PDF 没有可提取的文字（可能是扫描件）', 'err'); return; }
-    let ok = false;
-    try { await navigator.clipboard.writeText(text); ok = true; } catch (e1) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
-      ta.remove();
-    }
-    toast(ok ? `已复制 ${text.length} 个字符到剪贴板` : '复制失败，请用「提取文字」导出 txt', ok ? 'ok' : 'err');
-  } catch (e) { fail(e, '复制失败'); }
+  try { await copyPageText(textRange().idxs); } catch (e) { fail(e, '复制文字失败'); }
 });
 
 function openMetaDialog() {
@@ -8023,137 +7526,6 @@ $('#btn-split-bm').addEventListener('click', async () => {
   finally { button.disabled = false; hideBar(); }
 });
 
-/* ---------- 查找替换（覆盖式） ---------- */
-/* 替换前的命中预演：和「全部替换」用同一套逐 item 计算，数字才对得上 */
-async function countFind(q, previewSet = null) {
-  let total = 0;
-  let page = 0;
-  const previews = [];
-  const counts = [];
-  if (!q || !S.pages.length) return { total, page, previews, counts };
-  for (let i = 0; i < S.pages.length; i++) {
-    const spec = S.pages[i];
-    let n = 0;
-    try {
-      const doc = await getPdf(spec.docId);
-      const p = await doc.getPage(spec.index + 1);
-      const rot = normRot(p.rotate + spec.extraRot);
-      const base = p.getViewport({ scale: 1, rotation: rot });
-      const items = await V.textItems(p, base);
-      for (const it of items) {
-        const str = it.str || '';
-        let at = str.indexOf(q);
-        while (at >= 0) {
-          n++;
-          if (previews.length < 3 && (!previewSet || previewSet.has(i))) {
-            previews.push({ page: i, snippet: str.slice(Math.max(0, at - 12), at + q.length + 12).trim() });
-          }
-          at = str.indexOf(q, at + q.length);
-        }
-      }
-    } catch { n = 0; }
-    counts[i] = n;
-    if (i === S.cur) page = n;
-    total += n;
-  }
-  return { total, page, previews, counts };
-}
-let findCountTimer = 0;
-function paintFindCount() {
-  const el = $('#find-count');
-  if (!el) return;
-  const q = $('#find-text').value;
-  if (!q) { el.textContent = ''; el.title = ''; return; }
-  el.textContent = '\u6838\u7b97\u4e2d\u2026';
-  clearTimeout(findCountTimer);
-  findCountTimer = setTimeout(async () => {
-    try {
-      const r = await countFind(q);
-      el.textContent = r.total ? `\u5168\u6587 ${r.total} \u5904 \u00b7 \u672c\u9875 ${r.page} \u5904` : '\u6ca1\u627e\u5230';
-      el.title = r.total ? `\u5168\u6587 ${r.total} \u5904 \u3001\u5f53\u524d\u7b2c ${S.cur + 1} \u9875 ${r.page} \u5904` : `\u6ca1\u627e\u5230\u300c${q}\u300d`;
-    } catch { el.textContent = ''; }
-  }, 320);
-}
-$('#find-text').addEventListener('input', paintFindCount);
-$('#find-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#btn-replace-all').click(); } });
-
-/* 列出来：把查找词直接丢进底栏搜索，逐处跳着看 */
-$('#btn-find-list').addEventListener('click', async () => {
-  if (!needDoc()) return;
-  const q = $('#find-text').value.trim();
-  if (!q) return toast('先填要查找的文字', 'err');
-  const inp = $('#search-input');
-  searchOpen(true);
-  inp.value = q;
-  searchHistAt = -1;
-  rememberSearch(q);
-  S.searchHits = [];
-  S.searchAt = -1;
-  await runSearch(0);
-  toast(`已列出「${q}」的全部命中`, 'ok');
-});
-
-$('#btn-replace-all').addEventListener('click', async () => {
-  if (!needDoc()) return;
-  const q = $('#find-text').value;
-  const rep = $('#replace-text').value;
-  if (!q) return toast('先填要查找的文字', 'err');
-  const onlyCur = $('#opt-replace-page').checked;
-  const onlySel = !onlyCur && $('#opt-replace-sel')?.checked && S.thumbSel && S.thumbSel.size > 0;
-  const targets = onlySel ? [...S.thumbSel].sort((a, b) => a - b)
-    : onlyCur ? [S.cur] : S.pages.map((_, i) => i);
-  /* 先算一遍要改多少处，不然点下去就是盲替换 */
-  const pre = await countFind(q, onlySel ? new Set(S.thumbSel) : onlyCur ? new Set([S.cur]) : null);
-  const willDo = onlySel ? targets.reduce((a, i) => a + (pre.counts[i] || 0), 0) : onlyCur ? pre.page : pre.total;
-  if (!willDo) return toast(`没找到「${q}」${onlyCur ? '（本页）' : onlySel ? '（选中的页）' : ''}`, 'err');
-  let firstAt = -1;
-  const pv = pre.previews.map((p) => `第 ${p.page + 1} 页「${p.snippet}」`).join(' · ');
-  const subTxt = `原文「${q}」→新文「${rep || '（留空）'}」${onlySel ? '，只处理选中的 ' + targets.length + ' 页' : onlyCur ? '，只处理第 ' + (S.cur + 1) + ' 页' : '，全文 ' + S.pages.length + ' 页'}。白块盖住原文再写，导出后生效。${pv ? ` 前 ${pre.previews.length} 处：${pv}` : ''}`;
-  if (!(await confirmDialog(`替换 ${willDo} 处？`, subTxt))) return;
-  let hits = 0;
-  try {
-    for (const i of targets) {
-      const spec = S.pages[i];
-      const doc = await getPdf(spec.docId);
-      const page = await doc.getPage(spec.index + 1);
-      const rot = normRot(page.rotate + spec.extraRot);
-      const base = page.getViewport({ scale: 1, rotation: rot });
-      const items = await V.textItems(page, base);
-      const model = i === S.cur ? anno.serialize() : (spec.model || []).slice();
-      for (const it of items) {
-        const str = it.str || '';
-        let at = str.indexOf(q);
-        if (at < 0) continue;
-        const per = it.width / Math.max(1, str.length);
-        while (at >= 0) {
-          const w = q.length * per;
-          model.push({
-            type: 'retext',
-            x: it.left + at * per,
-            y: it.top,
-            w: Math.max(w, 4),
-            h: it.height,
-            text: rep,
-            size: Math.max(4, it.height * 0.9),
-            color: '#111827',
-            mask: '#ffffff'
-          });
-          if (firstAt < 0) firstAt = i;
-          hits++;
-          at = str.indexOf(q, at + q.length);
-        }
-      }
-      if (i === S.cur) anno.load(model);
-      else spec.model = model;
-    }
-    if (!hits) return toast(`没找到「${q}」`, 'err');
-    if (firstAt >= 0 && firstAt !== S.cur) await showPage(firstAt);
-    const fc = $('#find-count');
-    if (fc) { fc.textContent = `已替换 ${hits} 处（导出后生效）`; fc.title = ''; }
-    toast(`替换 ${hits} 处${onlySel ? '（选中的页）' : onlyCur ? '' : '（全文）'}，导出后生效`, 'ok');
-  } catch (e) { fail(e, '替换失败'); }
-});
-
 $('#btn-longimg').addEventListener('click', async () => {
   if (!needDoc()) return;
   try {
@@ -8424,33 +7796,14 @@ $('#btn-idcopy').addEventListener('click', () => {
   inp.click();
 });
 
-let ttsOn = false;
-$('#btn-tts').addEventListener('click', async () => {
-  if (!needDoc()) return;
-  const btn = $('#btn-tts');
-  if (ttsOn) {
-    speechSynthesis.cancel();
-    ttsOn = false;
-    btn.classList.remove('active');
-    return;
+const narration = initReadAloud({
+  current:() => S.pages[S.cur],
+  async read(spec) {
+    const doc = await getPdf(spec.docId);
+    const page = await doc.getPage(spec.index + 1);
+    const content = await page.getTextContent();
+    return content.items.map(i => i.str).join(' ').replace(/\s+/g, ' ');
   }
-  const spec = S.pages[S.cur];
-  const doc = await getPdf(spec.docId);
-  const page = await doc.getPage(spec.index + 1);
-  const tc = await page.getTextContent();
-  const text = tc.items.map((i) => i.str).join(' ').replace(/\s+/g, ' ').trim();
-  if (!text) return toast('这一页没有可朗读的文字', 'err');
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = /[\u4e00-\u9fff]/.test(text) ? 'zh-CN' : 'en-US';
-  u.onend = () => {
-    ttsOn = false;
-    btn.classList.remove('active');
-  };
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
-  ttsOn = true;
-  btn.classList.add('active');
-  toast('开始朗读当前页', 'ok');
 });
 
 /* 深色主题：本地记忆，Ctrl+Shift+D 切换 */
@@ -11882,6 +11235,7 @@ async function pickGutterMulti(idxs) {
     list.forEach((at, k) => {
       const spec = S.pages[at];
       /* addGutter 走 embedPage，原页的 /Rotate 会丢，这里用 extraRot 补回去 */
+      resetDocumentSearch();
       S.pages[at] = { id: spec.id, docId: id, index: k, extraRot: normRot(baseRots[k] + (spec.extraRot || 0)), model: [] };
     });
     await renderThumbs();
@@ -11905,6 +11259,7 @@ async function gutterPage(at, mm, side) {
     const id = `d${++docSeq}`;
     S.docs.set(id, { bytes: g.bytes, name: `${baseName(currentName(), '')}-P${at + 1}-装订边.pdf` });
     S.pdfs.set(id, await V.openDocument(g.bytes));
+    resetDocumentSearch();
     S.pages[at] = { id: spec.id, docId: id, index: 0, extraRot: normRot(baseRot + (spec.extraRot || 0)), model: [] };
     await renderThumbs();
     await showPage(at, { noSave: true });
@@ -11926,6 +11281,7 @@ async function replacePageWith(file, at) {
     const id = `d${++docSeq}`;
     S.docs.set(id, { bytes: one2, name: `${baseName(file.name, '')}-P${idx[0] + 1}.pdf` });
     S.pdfs.set(id, await V.openDocument(one2));
+    resetDocumentSearch();
     S.pages[at] = { id: `p${++pageSeq}`, docId: id, index: 0, extraRot: 0, model: [] };
     await renderThumbs();
     await showPage(at, { noSave: true });
@@ -13043,6 +12399,7 @@ async function compressPagesToDpi(idxs, target = 150) {
       const id = `d${++docSeq}`;
       S.docs.set(id, { bytes: nb, name: `${baseName(name, '')}-p${at + 1}.pdf` });
       S.pdfs.delete(id);
+      resetDocumentSearch();
       S.pages[at] = { ...sp, docId: id, index: 0 };
       lowPageSet.delete(at);
       dpiPageCache.set(`${id}:0:${sp.extraRot || 0}`, target);
